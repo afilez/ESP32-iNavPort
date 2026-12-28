@@ -4,7 +4,7 @@
 > `FC_C6_GY87` is the only current target.
 
 Scope: `docs/fc/alignment/msp-e.txt` (0x210D, 0x2200, 0x2201, 0x3000).
-Reference is iNav 8.0.0 at `/home/felix/Downloads/inav`; the project command
+Reference is iNav 8.0.0 at `tools/reference/inav`; the project command
 table is `main/protocol/msp/msp_fc.c`. Logic is compared (state owner, payload
 model, defaults, side effects, error paths, update timing), not reply-byte
 equality. "none found" means the compared logic matches; "UNVERIFIED" is used

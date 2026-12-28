@@ -32,7 +32,7 @@ defaults silently; 1 s debounce produces one write; `storageCrc` tracks values.
 IDF:
 
 ```
-$ . $HOME/esp/esp-idf/export.sh && idf.py build
+$ . tools/reference/esp-idf/export.sh && idf.py build
 ...
 sensor_converter.bin binary size 0x37500 bytes. Smallest app partition is 0x100000 bytes. 0xc8b00 bytes (78%) free.
 

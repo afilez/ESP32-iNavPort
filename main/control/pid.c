@@ -3,7 +3,7 @@
  *
  * Terms: P = P * error, I accumulates I * error * dt, D = -D * rate
  * (derivative on measurement), FF = FF * (error + rate) = FF * rate setpoint,
- * matching inav-6.0/src/main/flight/pid.c:764 (`rateTarget * kFF`).
+ * matching tools/reference/inav-7.1.0-rc1/src/main/flight/pid.c:764 (`rateTarget * kFF`).
  *
  * The returned sum and the integrator are clamped to
  * +-PID_MIXER_FULL_AUTHORITY_Q16 (+-500 mixer units) on every update. The

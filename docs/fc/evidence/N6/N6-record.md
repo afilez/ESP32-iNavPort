@@ -102,7 +102,7 @@ OK
 FC build:
 
 ```text
-$ source /home/felix/esp/esp-idf/export.sh
+$ source tools/reference/esp-idf/export.sh
 $ idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
 ...
 [3/9] Building C object esp-idf/main/CMakeFiles/__idf_main.dir/fc_main.c.obj

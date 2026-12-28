@@ -9,16 +9,16 @@ Depends on: F1 (fixed-point primitives), H3 (monotonic time), C1 (parameters)
 
 | Public symbol | iNav reference (path:line) | Difference |
 |---|---|---|
-| `gyroAnalysisState_t` | `inav/src/main/flight/gyroanalyse.h:30` | `reshape`: float buffers become `q15_t`/`q31_t`; same field intent |
-| `gyroPeak_t` | `inav/src/main/flight/gyroanalyse.h:58` | `rename`: `peak_t` -> `gyroPeak_t`, `float value` -> `q15_t` |
-| `GYRO_FFT_WINDOW_SIZE` | `inav/src/main/flight/gyroanalyse.h:32` | `rename`: `FFT_WINDOW_SIZE`, same value 64 |
-| `GYRO_NOTCH_PEAK_COUNT` | `inav/src/main/flight/dynamic_gyro_notch.h:36` | `rename`: `DYN_NOTCH_PEAK_COUNT`, same value 3 |
-| `gyroAnalysisPush` | `inav/src/main/flight/gyroanalyse.c:104` | `rename`: `gyroDataAnalysePush`, same push-one-sample semantics |
-| `gyroAnalysisStep` | `inav/src/main/flight/gyroanalyse.c:114` | `rename`: `gyroDataAnalyse`, one step per gyro cycle |
-| `gyroAnalysisInit` | `inav/src/main/flight/gyroanalyse.c:72` | `rename`: `gyroDataAnalyseStateInit` |
-| `gyroNotchConfig_t` | `inav/src/main/fc/settings.yaml:312` | `reshape`: `dynamic_gyro_notch_*` settings collected into one struct |
-| `biquadFilter_t` | `inav/src/main/common/filter.h:45` | `reshape`: coefficients `q31_t` instead of `float` |
-| `pt1Filter_t` | `inav/src/main/common/filter.h:26` | `same` shape, `q15_t` state |
+| `gyroAnalysisState_t` | `tools/reference/inav/src/main/flight/gyroanalyse.h:30` | `reshape`: float buffers become `q15_t`/`q31_t`; same field intent |
+| `gyroPeak_t` | `tools/reference/inav/src/main/flight/gyroanalyse.h:58` | `rename`: `peak_t` -> `gyroPeak_t`, `float value` -> `q15_t` |
+| `GYRO_FFT_WINDOW_SIZE` | `tools/reference/inav/src/main/flight/gyroanalyse.h:32` | `rename`: `FFT_WINDOW_SIZE`, same value 64 |
+| `GYRO_NOTCH_PEAK_COUNT` | `tools/reference/inav/src/main/flight/dynamic_gyro_notch.h:36` | `rename`: `DYN_NOTCH_PEAK_COUNT`, same value 3 |
+| `gyroAnalysisPush` | `tools/reference/inav/src/main/flight/gyroanalyse.c:104` | `rename`: `gyroDataAnalysePush`, same push-one-sample semantics |
+| `gyroAnalysisStep` | `tools/reference/inav/src/main/flight/gyroanalyse.c:114` | `rename`: `gyroDataAnalyse`, one step per gyro cycle |
+| `gyroAnalysisInit` | `tools/reference/inav/src/main/flight/gyroanalyse.c:72` | `rename`: `gyroDataAnalyseStateInit` |
+| `gyroNotchConfig_t` | `tools/reference/inav/src/main/fc/settings.yaml:312` | `reshape`: `dynamic_gyro_notch_*` settings collected into one struct |
+| `biquadFilter_t` | `tools/reference/inav/src/main/common/filter.h:45` | `reshape`: coefficients `q31_t` instead of `float` |
+| `pt1Filter_t` | `tools/reference/inav/src/main/common/filter.h:26` | `same` shape, `q15_t` state |
 | 64-point Q15 radix-2 FFT | — | `CUSTOM`; `D19`: iNav uses CMSIS-DSP float, which has no C6 counterpart. Implemented as a 32-point packed complex FFT plus the real-FFT split |
 | 16-entry W32 + 33-entry W64 Q15 twiddle tables | — | `CUSTOM`; `D19`, generated at compile time |
 
@@ -314,7 +314,7 @@ host-validated core; r63 adds configuration, persistence and the call path.
 
 The five `dynamic_gyro_notch_*` settings are appended to the C1 table with
 iNav 8.0.0 names, defaults and bounds
-(`inav/src/main/fc/settings.yaml:282-314`). `dynamic_gyro_notch_mode`
+(`tools/reference/inav/src/main/fc/settings.yaml:282-314`). `dynamic_gyro_notch_mode`
 is a lookup table with iNav's spellings (`settings.yaml:184-186`).
 
 | Parameter | Type | Min | Max | Default | Runtime use |

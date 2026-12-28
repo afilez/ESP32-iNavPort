@@ -11,8 +11,8 @@ Decode an SBUS serial-receiver stream into 16 PWM-width channels plus link
 flags, independently of the UART driver. The parser consumes bytes and a caller
 supplied millisecond timestamp only.
 
-Reference: `inav/src/main/rx/sbus.c`, `inav/src/main/rx/sbus_channels.c` and
-`inav/src/main/rx/sbus_channels.h` in the local iNav 8.0.0 tree.
+Reference: `tools/reference/inav/src/main/rx/sbus.c`, `tools/reference/inav/src/main/rx/sbus_channels.c` and
+`tools/reference/inav/src/main/rx/sbus_channels.h` in the local iNav 8.0.0 tree.
 
 ## 2. Responsibilities
 

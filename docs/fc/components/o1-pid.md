@@ -7,7 +7,7 @@ Depends on: F1
 
 ## 0. Provenance
 
-All symbol and behaviour rows cite `/home/felix/Downloads/inav/src/main/`
+All symbol and behaviour rows cite `tools/reference/inav/src/main/`
 (iNav 8.0.0, `CMakeLists.txt` `project(INAV VERSION 8.0.0)`).
 
 | Public symbol | iNav reference (path:line) | Difference |
@@ -22,7 +22,7 @@ All symbol and behaviour rows cite `/home/felix/Downloads/inav/src/main/`
 | `pidItermLimitPercent` | `src/main/fc/settings.yaml:2027-2032`, applied at `src/main/flight/pid.c:814-816` | `reshape`: the port carries the boolean `integLimit`/`itermLimitActive` path (`src/main/flight/pid.c:738-745`) without the percentage setting |
 | `PID_TERM_LIMIT_Q16` | `src/main/flight/pid.c:1451-1457` (`getPidSumLimit`) | `reshape`: named for the historical 100-unit limit but now 500 mixer units, the fixed-wing `pidSumLimit` |
 | `pidStateReset` | `src/main/flight/pid.c:390` (`pidResetErrorAccumulators`) | `same` intent: clears the accumulators; the port also keeps `limit` |
-| `pidUpdate` | `inav/src/main/flight/pid.c:685-795` (iNav 8.0.0) | project decomposition of the iNav per-axis controller; one axis per call, iNav 8.0.0 form at `src/main/flight/pid.c:791-843` |
+| `pidUpdate` | `tools/reference/inav/src/main/flight/pid.c:685-795` (iNav 8.0.0) | project decomposition of the iNav per-axis controller; one axis per call, iNav 8.0.0 form at `src/main/flight/pid.c:791-843` |
 | nav/common PID form | `src/main/common/fp_pid.c:36-130` (`navPidApply3`), `:132-135` (`navPidApply2`), `:137-148` (`navPidReset`) | `reshape`: iNav navigation uses this controller; §3.1 applies to the rate loop only |
 | `pidGainToWire`, `pidGainFromWire` | `src/main/fc/fc_msp.c:726-736` (`MSP2_PID`) | `MSP2_PID` writes `constrain(value, 0, 255)`; the Q16.16 ↔ u8 scale is documented in §3.1 |
 | `MSP2_PID` id | `src/main/msp/msp_protocol_v2_inav.h:74` | `0x2030`, 44-byte payload (11 items x 4 u8); write id `MSP2_SET_PID` `0x2031` at `:75` |

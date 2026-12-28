@@ -223,7 +223,7 @@ Allowed range: 0 - 255
 Allowed values: NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT
 ```
 
-The grammar is iNav's (`inav/src/main/fc/cli.c:585-607`): `Allowed values:`
+The grammar is iNav's (`tools/reference/inav/src/main/fc/cli.c:585-607`): `Allowed values:`
 followed by one space and each name, separated by `,` + one space, with no
 trailing comma, then `\r\n`. The same rendering covers the sensor-hardware
 tables, e.g. `get acc_hardware` prints
@@ -238,7 +238,7 @@ rather than printed as an empty name.
 A lookup parameter reports `MODE_LOOKUP` (0x40, iNav's
 `SETTING_MODE_OFFSET = 6`), `min = 0`, `max = count - 1`, and appends each value
 name NUL-terminated between the two profile bytes and the raw value
-(`inav/src/main/fc/fc_msp.c:3588-3660`). `MSP2_COMMON_SET_SETTING` rejects a
+(`tools/reference/inav/src/main/fc/fc_msp.c:3588-3660`). `MSP2_COMMON_SET_SETTING` rejects a
 value outside `0..count-1` with `MSP_RESULT_ERROR` before touching storage,
 where iNav checks `settingGetMax()` (`fc_msp.c:3354-3377`). `paramSet()` still
 clamps the wider stored range, so a persisted unknown byte remains diagnosable
@@ -252,13 +252,13 @@ and the MSP2 field order are iNav's. The value *sets* are local:
 
 - iNav has no `serial_port_N_function` setting; it configures a port with the
   `serial <id> <functionMask> <bauds>` command and a bitmask
-  (`inav/src/main/io/serial.h:32-61`, `fc/cli.c:789-880`). This firmware
+  (`tools/reference/inav/src/main/io/serial.h:32-61`, `fc/cli.c:789-880`). This firmware
   keeps a six-value enum, using iNav's `NONE`/`MSP` spellings and its
   `FUNCTION_RX_SERIAL` and `FUNCTION_GPS` concepts. `IBUS_MASTER` is a project
   extension on `FUNCTION_UNUSED_1` (bit 13); `ESC_SENSOR` maps
   `FUNCTION_ESCSERIAL` and `SBUS_OUTPUT` maps `FUNCTION_SERVO_SERIAL`.
 - iNav's `serialrx_provider` uses the `serial_rx` table ordered
-  `SPEK1024 ... IBUS(4) ... CRSF(6)` (`inav/src/main/fc/settings.yaml:31`).
+  `SPEK1024 ... IBUS(4) ... CRSF(6)` (`tools/reference/inav/src/main/fc/settings.yaml:31`).
   This firmware stores `CRSF=0, IBUS=1, SBUS=2`, so reusing iNav's order would
   misdecode every persisted value. The names CRSF/IBUS/SBUS are iNav's
   spellings for the same protocols, but the indices are not interchangeable; a

@@ -2,7 +2,7 @@
  * iNav programming-framework logic conditions.
  *
  * The record model, the 64-entry array and the 14-byte wire layout are taken
- * from iNav master (iNav/src/main/programming/logic_condition.h:29,218-229).
+ * from iNav master (tools/reference/inav/src/main/programming/logic_condition.h:29,218-229).
  * The array is a PG-backed store; MSP2_INAV_LOGIC_CONDITIONS_SINGLE/SET expose
  * it and MSP2_INAV_LOGIC_CONDITIONS_STATUS reports the value produced by the
  * last per-frame evaluation pass (logic_condition_engine.c).

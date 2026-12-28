@@ -5,7 +5,7 @@ Firmware: `build_fc/sensor_converter.bin` (0x2f700, FC_GY87)
 Date: 2026-10-22
 
 Identity note: the variant string was later corrected to `INAV`
-(`inav-6.0/src/main/build/version.h:21`). The variant row and the CLI capture
+(`tools/reference/inav-7.1.0-rc1/src/main/build/version.h:21`). The variant row and the CLI capture
 below show the corrected value.
 
 Requests are MSPv1 `$M<` frames sent with pyserial at 115200; the console
@@ -32,7 +32,7 @@ CLI on the same port:
 
 Known limits:
 - `MSP_FC_VARIANT` now reports `INAV`, the family identifier the iNav
-  Configurator accepts (`inav-6.0/src/main/build/version.h:21`). The host tests
+  Configurator accepts (`tools/reference/inav-7.1.0-rc1/src/main/build/version.h:21`). The host tests
   pin the four bytes; no board capture of the corrected reply exists yet.
 - `MSP_STATUS` sensor mask is 0 because the I2C scan found no MPU6050. Once the
   GY-87 is wired, `fc_main` polls it at 100 Hz and the mask becomes 0x0001.

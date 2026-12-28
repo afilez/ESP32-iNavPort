@@ -1,7 +1,7 @@
 # INAV MSP / CLI 对齐核查
 
 - 本固件基准：commit `619f73c`（`master`）
-- 对照基准：`/home/felix/Downloads/inav`，iNav 8.0.0
+- 对照基准：`tools/reference/inav`，iNav 8.0.0
 - 本文所有计数均由第 6 节命令产出，可原样复跑；没有“待确认”条目。
 
 ---
@@ -21,10 +21,10 @@
 header 口径的文件清单：
 
 ```
-inav/src/main/msp/msp_protocol.h
-inav/src/main/msp/msp_protocol_v2_common.h
-inav/src/main/msp/msp_protocol_v2_inav.h
-inav/src/main/msp/msp_protocol_v2_sensor.h
+tools/reference/inav/src/main/msp/msp_protocol.h
+tools/reference/inav/src/main/msp/msp_protocol_v2_common.h
+tools/reference/inav/src/main/msp/msp_protocol_v2_inav.h
+tools/reference/inav/src/main/msp/msp_protocol_v2_sensor.h
 ```
 
 本文的“缺失”用 dispatch 口径；header 口径的差额单列在 §2.2。
@@ -292,17 +292,17 @@ iNav 独有   :  9
 ```bash
 # 1) iNav MSP 头文件命令号（4 文件，去重）
 grep -hE '^#define[[:space:]]+MSP2?_[A-Z0-9_]+[[:space:]]+(0x[0-9a-fA-F]+|[0-9]+)' \
-  /home/felix/Downloads/inav/src/main/msp/msp_protocol.h \
-  /home/felix/Downloads/inav/src/main/msp/msp_protocol_v2_common.h \
-  /home/felix/Downloads/inav/src/main/msp/msp_protocol_v2_inav.h \
-  /home/felix/Downloads/inav/src/main/msp/msp_protocol_v2_sensor.h \
+  tools/reference/inav/src/main/msp/msp_protocol.h \
+  tools/reference/inav/src/main/msp/msp_protocol_v2_common.h \
+  tools/reference/inav/src/main/msp/msp_protocol_v2_inav.h \
+  tools/reference/inav/src/main/msp/msp_protocol_v2_sensor.h \
   | awk '{print $3}' | sort -u | wc -l          # 242
 
 # 2) iNav MSP dispatch（实际处理）
 grep -hoE 'case[[:space:]]+MSP[A-Za-z0-9_]*:' \
-  /home/felix/Downloads/inav/src/main/fc/fc_msp.c \
-  /home/felix/Downloads/inav/src/main/fc/msp_serial.c \
-  /home/felix/Downloads/inav/src/main/msp/*.c \
+  tools/reference/inav/src/main/fc/fc_msp.c \
+  tools/reference/inav/src/main/fc/msp_serial.c \
+  tools/reference/inav/src/main/msp/*.c \
   | sed -E 's/^case[[:space:]]+//; s/:$//' | sort -u | wc -l   # 去重后的宏名数
 
 # 3) 本固件 MSP 命令表
@@ -310,7 +310,7 @@ sed -n '/s_commands\[\]/,/^};/p' main/protocol/msp/msp_fc.c \
   | grep -cE '\{\s*MSP[A-Za-z0-9_]*\s*,\s*"'          # 139
 
 # 4) iNav CLI 参数
-python3 -c "import yaml;d=yaml.safe_load(open('/home/felix/Downloads/inav/src/main/fc/settings.yaml'));print(len({m['name'] for g in d['groups'] for m in (g.get('members') or []) if m.get('name')}))"   # 683
+python3 -c "import yaml;d=yaml.safe_load(open('tools/reference/inav/src/main/fc/settings.yaml'));print(len({m['name'] for g in d['groups'] for m in (g.get('members') or []) if m.get('name')}))"   # 683
 
 # 5) 本固件 CLI 参数
 grep -cE '\{\s*"[a-z][a-z0-9_]*"\s*,\s*PARAM_DEF_' main/config/param_defaults.c   # 158
@@ -320,7 +320,7 @@ grep -cE '^[[:space:]]*MODE_CONDITION\(' main/config/param_defaults.c           
 
 # 6) CLI 命令
 grep -oE 'CLI_COMMAND_DEF\("[a-z0-9_]+"' \
-  /home/felix/Downloads/inav/src/main/fc/cli.c | sort -u | wc -l                  # 69
+  tools/reference/inav/src/main/fc/cli.c | sort -u | wc -l                  # 69
 sed -n '/s_defaultCommands\[\]/,/^};/p' main/cli/console.c \
   | grep -cE '\{\s*"[a-z0-9_]+"\s*,'                                             # 67
 ```

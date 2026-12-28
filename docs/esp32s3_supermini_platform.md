@@ -13,7 +13,7 @@ and the strap measurements are still pending. Build facts:
 decisions taken so the port does not re-litigate them later.
 
 Reference for every capability claim below: ESP-IDF v5.5.6 headers under
-`/home/felix/esp/esp-idf`, checked 2026-10-27.
+`tools/reference/esp-idf`, checked 2026-10-27.
 
 ## 1. Board
 
@@ -268,5 +268,5 @@ Observed while closing gate items 1-2. These are workflow facts, not decisions.
   so builds prepended
   `$IDF_TOOLS_PATH/tools/xtensa-esp-elf/esp-14.2.0_20260121/xtensa-esp-elf/bin`
   to `PATH` manually.
-- The probe project that produced the PSRAM numbers was a throwaway tree under
-  `/tmp/opencode/s3_probe` (not in this repository) and is not part of the port.
+- The probe project that produced the PSRAM numbers was a throwaway tree
+  outside this repository and is not part of the port.

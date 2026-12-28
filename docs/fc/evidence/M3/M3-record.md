@@ -57,7 +57,7 @@ Total Test time (real) =   1.77 sec
 ```
 $ gcc -std=c11 -Wall -Wextra -Werror -I main -I main/math \
       -I main/attitude -I third_party/libfixmath -c \
-      main/attitude/mahony.c -o /tmp/mahony.o
+      main/attitude/mahony.c -o build/mahony.o
 exit 0
 ```
 

@@ -6,7 +6,7 @@ Status: **proposal only**. No existing document and no source file was modified.
 Scope: the planning layer, i.e. `docs/fc/**/*.md` and `docs/fc/acceptance.yaml`
         descriptions. Code behaviour is out of scope (separate audit).
 Date: 2026-10-23
-Reference tree: `/home/felix/Downloads/inav-6.0/src/main/`
+Reference tree: `tools/reference/inav-7.1.0-rc1/src/main/`
 > **Withdrawn rule.** The rule audited here — "iNav-shaped, independently
 > implemented; only the implementation is original" — was withdrawn in 2026-11.
 > Both trees are GPL-3.0 (`COPYING`); the implementation is ported from iNav,
@@ -365,7 +365,7 @@ Configurator edits `min/max/middle/rate` at runtime.
 ### 2.15 N1 — NMEA parser (`INVENTED`)
 
 GPS rows below were re-checked against iNav 8.0.0
-(`/home/felix/Downloads/inav`) on 2026-11-13; non-GPS history keeps the
+(`tools/reference/inav`) on 2026-11-13; non-GPS history keeps the
 original 7.1.0-RC1 reference tree.
 
 | Project symbol (doc:line) | iNav symbol (path:line) | Differs | Smallest alignment | Breaking change? |
@@ -722,7 +722,7 @@ heading (`README.md:12`), and add `## 0. Provenance` to the section list at
 
 This project is **iNav-shaped and ported from iNav**. Every public name —
 type, struct field, enum value, parameter, CLI token, MSP field — must be
-traceable to iNav 7.1.0-RC1 under `/home/felix/Downloads/inav-6.0/src/main/`.
+traceable to iNav 7.1.0-RC1 under `tools/reference/inav-7.1.0-rc1/src/main/`.
 (The "independently implemented" wording that this block used to carry is
 withdrawn; see the note at the top of this document.)
 
@@ -769,14 +769,14 @@ row in its component document (`docs/fc/components/README.md` §0).
   sentence in `README.md` §0 rule 3.
 - A `CUSTOM` symbol requires an `AGENTS.md` line or a `D<n>` row in §4.
 - An MSP command, CLI command, parameter name or enum value without an
-  `inav-6.0/src/main/...:line` citation does not ship.
+  `tools/reference/inav-7.1.0-rc1/src/main/...:line` citation does not ship.
 - The gate is checked at L0 contract freeze and re-checked at every layer
   acceptance. A missing row fails the layer.
 ```
 
 Enforcement consequence: with this text in place, `arm_channel` /
 `mode_channel` would have failed at L0, because neither has an
-`inav-6.0/src/main/...:line` row and no `D<n>` records them.
+`tools/reference/inav-7.1.0-rc1/src/main/...:line` row and no `D<n>` records them.
 
 ---
 

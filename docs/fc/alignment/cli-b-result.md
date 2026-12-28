@@ -1,7 +1,7 @@
 # cli-b result — 30 commands
 
 Scope: the 30 command names in `docs/fc/alignment/cli-b.txt`.
-Reference: iNav 8.0.0 at `/home/felix/Downloads/inav` (`src/main/fc/cli.c`).
+Reference: iNav 8.0.0 at `tools/reference/inav` (`src/main/fc/cli.c`).
 Project: `main/cli/console.c` (dispatch at `console.c:4000-4034`; the handler
 return value is discarded at `console.c:4033`).
 

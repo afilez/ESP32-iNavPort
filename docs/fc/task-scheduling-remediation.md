@@ -5,7 +5,7 @@ sensor bucket is split into `imu` and `sensor-slow`, and the control-slot cost
 fixes are in the tree.
 Scope: the periodic task map, the control-slot cost, and the fixed-rate control
 policy on `FC_C6_GY87`.
-Authority: iNav 8.0.0 (`/home/felix/Downloads/inav/src/main`) plus the measured
+Authority: iNav 8.0.0 (`tools/reference/inav/src/main`) plus the measured
 bench data below.
 
 Applied summary: priorities from iNav's `cfTaskPriority_e`; the 250/50 sensor

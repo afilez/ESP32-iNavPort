@@ -20,7 +20,7 @@
    target `k` into `pulses[k]`, and `rc_output.c` sends `pulses[k]` to the k-th
    *servo* slot (`s_servoSlots[]`, motor slots skipped), matching iNav where
    `servo[]` is indexed logically and `pwmWriteServo(index)` resolves the port
-   (`/home/felix/Downloads/inav/src/main/drivers/pwm_output.c:644-650,706`;
+   (`tools/reference/inav/src/main/drivers/pwm_output.c:644-650,706`;
    `main/control/mixer.c:136-140`). On `FC_C6_GY87` slot 0 is the motor, so
    target 0..3 is slot 1,2,3,4. `sil.c`'s `mixerOutputIndex()` returned `k`
    directly: roll read the motor (`pwm0`, always 1000 -> step steady 500 and a
@@ -122,7 +122,7 @@ leaving throttle (slot 3) at the mixer value.
 
 **iNav parity**: `servo[]` is indexed logically and `pwmWriteServo(index)`
 resolves the physical port
-(`/home/felix/Downloads/inav/src/main/drivers/pwm_output.c:644-650,706`); the
+(`tools/reference/inav/src/main/drivers/pwm_output.c:644-650,706`); the
 comment at `main/rc/rc_output.c:154-158` already states that contract.
 
 **Fix**:

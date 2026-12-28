@@ -1,7 +1,7 @@
 # Airspeed PT1, accelerometer and magnetometer calibration parity — 2026-11-10
 
 Recorded: 2026-11-10
-Reference: iNav 8.0.0 at `/home/felix/Downloads/inav`
+Reference: iNav 8.0.0 at `tools/reference/inav`
 Scope: host tests and ESP-IDF builds only.
 
 **Status: not flashed / hardware unverified.** Nothing was flashed and no serial

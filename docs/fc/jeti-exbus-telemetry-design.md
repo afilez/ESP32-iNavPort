@@ -3,7 +3,7 @@
 Status: 已实现（host 测试与 C6/S3/NOGYRO 构建通过；台架/硬件项未验证，见 `docs/fc/evidence/jeti/2026-12-28-jeti-exbus-implementation.md`）
 Date: 2026-12-28
 Scope: 本仓库 FC 固件；包含使 Jeti Ex Telemetry 可工作的 JETIEXBUS 接收机链路。
-Reference: `/home/felix/Downloads/inav`（iNav 8.0.0，下称 iNav）——
+Reference: `tools/reference/inav`（iNav 8.0.0，下称 iNav）——
 `src/main/rx/jetiexbus.c`、`src/main/telemetry/jetiexbus.c`、`src/main/fc/fc_tasks.c`。
 规范：`AGENTS.md`、`docs/fc/engineering-rules.md`、`docs/fc/uart-port-decoupling.md`、
 `docs/fc/uart-half-duplex-design.md`、`docs/fc/config-surface-policy.md`、

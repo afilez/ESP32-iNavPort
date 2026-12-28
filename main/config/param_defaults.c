@@ -198,7 +198,7 @@ const paramDefault_t g_paramDefaults[] = {
      * Battery configuration (r50).  Two iNav parameter groups are appended as
      * two contiguous runs so pgRegistryParamRange() can advertise each one:
      * PG_BATTERY_METERS_CONFIG 45 first, then PG_BATTERY_PROFILES 11
-     * (inav-6.0/src/main/fc/settings.yaml:897-1040,
+     * (tools/reference/inav-7.1.0-rc1/src/main/fc/settings.yaml:897-1040,
      * src/main/config/parameter_group_ids.h:30,66).
      *
      * Only the meter selection, the ADC channel selection and the
@@ -234,9 +234,9 @@ const paramDefault_t g_paramDefaults[] = {
      * Sensor hardware selection (r52).  The Configurator's Sensors page polls
      * these through MSP2_COMMON_SETTING_INFO; the ids are iNav's
      * accelerationSensor_e, baroSensor_e, magSensor_e and pitotSensor_e
-     * (inav-6.0/src/main/sensors/acceleration.h:35-49, barometer.h:24-37,
+     * (tools/reference/inav-7.1.0-rc1/src/main/sensors/acceleration.h:35-49, barometer.h:24-37,
      * compass.h:29-46, pitotmeter.h:31-40).  i2c_speed is iNav's I2CSpeed
-     * index (inav-6.0/src/main/drivers/bus_i2c.h:31-34), not a raw Hz value:
+     * index (tools/reference/inav-7.1.0-rc1/src/main/drivers/bus_i2c.h:31-34), not a raw Hz value:
      * 0 = 400 kHz, 1 = 800 kHz, 2 = 100 kHz, 3 = 200 kHz.
      *
      * Appended as one contiguous block after the battery parameters, so the

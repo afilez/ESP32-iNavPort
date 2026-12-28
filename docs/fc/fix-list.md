@@ -351,7 +351,7 @@ Source: user report after the >1 h X-Plane 12 HIL run. Unless explicitly tagged
 No code fix is included in this record.
 
 Provenance rule for this section: every claimed reference behavior must cite
-the local iNav 8.0 tree (`/home/felix/Downloads/inav`, `project(INAV VERSION
+the local iNav 8.0 tree (`tools/reference/inav`, `project(INAV VERSION
 8.0.0)`). If a behavior has no iNav source reference, it stays `UNKNOWN` and is
 not promoted into a rule. A protocol-specific assumption is not evidence.
 
@@ -379,7 +379,7 @@ iNav reference:
 
 - `osdGetSystemMessage()` emits `OSD_MSG_AUTOTUNE` and
   `OSD_MSG_AUTOTUNE_ACRO` for the active switch
-  (`/home/felix/Downloads/inav/src/main/io/osd.c:5938-5941`).
+  (`tools/reference/inav/src/main/io/osd.c:5938-5941`).
 - Fixed-wing autotune is part of the iNav PID path
   (`src/main/flight/pid_autotune.c:118-259`, called from
   `src/main/flight/pid.c:827-830` and
@@ -475,7 +475,7 @@ qualifying samples at >50% stick are required before any gain changes).
 ### OPEN-028 — save-config stick gesture (2026-11-09)
 
 iNav does not auto-save the Auto Tune result.  The documented sequence
-(`inav/docs/Autotune - fixedwing.md:59`) is: leave AUTOTUNE, disarm, then hold
+(`tools/reference/inav/docs/Autotune - fixedwing.md:59`) is: leave AUTOTUNE, disarm, then hold
 the save-config stick command.  iNav `rc_controls.c:338` defines that command
 as `THR_LO + YAW_LO + PIT_LO + ROL_HI` (left stick bottom-left, right stick
 bottom-right, the "outer eight") and calls `saveConfigAndNotify()`.
@@ -703,7 +703,7 @@ Current path: `fcApplyModeSwitch()` and `controlSlot()` select NAV/RTH
 controller consumes it. The >1 h HIL run proved the path executes.
 
 iNav evidence: the RTH state table is
-`/home/felix/Downloads/inav/src/main/navigation/navigation.c:576-740`; RTH
+`tools/reference/inav/src/main/navigation/navigation.c:576-740`; RTH
 parameters and defaults are `:132-181`; fixed-wing navigation/control is
 `src/main/navigation/navigation_fixedwing.c` (pitch/throttle coupling at
 `:594-602`, failsafe pitch at `:795`). These are the comparison points for the
@@ -788,7 +788,7 @@ bytes into the console state machine.
 iNav behavior: `mspSerialProcessReceivedCommand()` schedules
 `MSP_PENDING_CLI`, then `mspProcessPendingRequest()` calls
 `cliEnter(mspPort->port)` on that MSP port
-(`/home/felix/Downloads/inav/src/main/msp/msp_serial.c:460`). In other words,
+(`tools/reference/inav/src/main/msp/msp_serial.c:460`). In other words,
 iNav’s CLI is not VCP-only.
 
 Resolution (host-tested): every runtime `PORT_FUNCTION_MSP` port can enter the
@@ -1113,7 +1113,7 @@ iNav reference for the generic receiver path:
   invent a protocol-specific “IBUS failsafe channel”.
 
 iNav reference for the procedure layer: the procedure logic table is
-`/home/felix/Downloads/inav/src/main/flight/failsafe.c:103-145`; the confirmed
+`tools/reference/inav/src/main/flight/failsafe.c:103-145`; the confirmed
 activation/control sequence is `:460-495`. The project document
 `docs/fc/components/o4-failsafe.md:25` already admits that only the
 `AUTO_LANDING` output is executed, which is incomplete for the configured
@@ -1212,7 +1212,7 @@ physical six-face calibration run is still pending.
 `USER_FACT`: in X-Plane HIL, engaging RTH makes the aircraft pitch nose-down
 instead of climbing.
 
-`TEST_EVIDENCE` (plugin contract, `/tmp/opencode/hitl/src/simData.cpp`):
+`TEST_EVIDENCE` (out-of-tree HITL plugin contract, `simData.cpp`):
 
 - `:318-320`: the truth frame sends `data.pitch = -theta * 10`, with the plugin
   comment "expected by inav: ... nose up - negative pitch";
@@ -1309,7 +1309,7 @@ surface first would produce another invented layer.
 
 | Fact | Value |
 |---|---|
-| Authoritative tree | `/home/felix/Downloads/inav`, `CMakeLists.txt` declares `project(INAV VERSION 8.0.0)` |
+| Authoritative tree | `tools/reference/inav`, `CMakeLists.txt` declares `project(INAV VERSION 8.0.0)` |
 | Project OSD enum vs iNav 8.0.0 | 160 entries each, **0 index differences** |
 | Configurator OSD element table | not in this repository; page-side mapping still needs a live check against the 8.0.1 build |
 
@@ -1454,7 +1454,7 @@ separate UART usages, separate 1 kHz tasks and separate modules.
 
 - `PORT_FUNCTION_IBUS_ESC` became `PORT_FUNCTION_IBUS_MASTER` at the same
   runtime enum value 3.  The wire value is iNav `SERIAL_FUNCTION_UNUSED_1`,
-  `1 << 13` (`/home/felix/Downloads/inav/src/main/io/serial.h:47`, former
+  `1 << 13` (`tools/reference/inav/src/main/io/serial.h:47`, former
   UAV_INTERCONNECT).  The persisted `serialConfig_t.functionMask` format is
   unchanged; the new enum is listed in `SERIAL_FUNCTION_LOCAL_PRIMARY_MASK`.
 - `TELEMETRY_IBUS` (bit 9) is no longer a master binding.  `RX_SERIAL |
@@ -1482,7 +1482,7 @@ separate UART usages, separate 1 kHz tasks and separate modules.
 - Host tests: `UNUSED_1` encode/decode and storage round-trip, RX_SERIAL |
   TELEMETRY_IBUS → SERIAL_RX, TELEMETRY_IBUS alone → NONE, ambiguous double
   primary rejected, name parse, accessory gating call counts, and the fc_main
-  wiring/remap guard.  `/tmp/sc_build_t2`: 106/106 pass.
+  wiring/remap guard.  Out-of-tree build: 106/106 pass.
 - Firmware sizes: `FC_C6_GY87` 0xa4be0 (674784 B), `FC_S3_GY87` 0x9c980
   (641408 B).  Both targets build; no hardware was flashed.
 
@@ -1629,7 +1629,7 @@ and `verify.sh`'s progress summary regenerated the timestamp line of
 `docs/archive/fc/PROGRESS.md`; both tracked generated files were left as
 produced.
 
-Target builds (IDF sourced from `~/esp/esp-idf/export.sh`):
+Target builds (IDF sourced from `tools/reference/esp-idf/export.sh`):
 
 ```text
 tools/target.sh build FC_C6_GY87    exit 0: sensor_converter.bin 0x123820 bytes (1194016 B), app partition 0x3e0000, 71% free

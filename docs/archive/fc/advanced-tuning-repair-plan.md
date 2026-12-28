@@ -8,8 +8,8 @@ from the official iNav 8.0.0 tag, `rx_map_0..3` are removed, and old blobs are
 rejected instead of migrated. Earlier status line: proposal, not implemented
 Date: 2026-11-17
 Scope: `FC_C6_GY87` / `FC_S3_GY87` 的 Advanced Tuning 配置面
-Reference: iNav 8.0.0 (`/home/felix/Downloads/inav`) 与 iNav Configurator 8.0.1
-(`/home/felix/Downloads/inav-configurator`, tag `8.0.1`)
+Reference: iNav 8.0.0 (`tools/reference/inav`) 与 iNav Configurator 8.0.1
+(`tools/reference/inav-configurator`, tag `8.0.1`)
 
 ## 1. 问题
 

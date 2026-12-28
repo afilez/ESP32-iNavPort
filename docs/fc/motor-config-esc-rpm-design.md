@@ -4,8 +4,8 @@
 
 基准：
 
-- iNav 8.0.0：`/home/felix/Downloads/inav`（`CMakeLists.txt:54`，HEAD `87c503bce`）
-- Configurator 8.0.1：`/home/felix/Downloads/inav-configurator`（tag `8.0.1`，HEAD `6f3b20f`）
+- iNav 8.0.0：`tools/reference/inav`（`CMakeLists.txt:54`，HEAD `87c503bce`）
+- Configurator 8.0.1：`tools/reference/inav-configurator`（tag `8.0.1`，HEAD `6f3b20f`）
 
 适用目标：`FC_C6_GY87`、`FC_S3_GY87`（共享 `main/` 逻辑）。
 

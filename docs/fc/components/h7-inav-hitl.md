@@ -16,18 +16,18 @@ vendor interface, not an iNav symbol, and it is not copied into this tree.
 
 | Public symbol | iNav reference (path:line) | Difference |
 |---|---|---|
-| `MSP_SIMULATOR` (0x201F) | `inav/src/main/msp/msp_protocol_v2_inav.h:60` | same id |
-| `SIMULATOR_MSP_VERSION` (2) | `inav/src/main/fc/runtime_config.h:179` | same value |
-| `SIMULATOR_MODE_HITL` | `inav/src/main/fc/runtime_config.h:24` | same bit (1 << 4) |
-| `HITL_ENABLE` … `HITL_EXTENDED_FLAGS` | `inav/src/main/fc/runtime_config.h:184-196` | same bit positions |
-| `simulatorData_t` | `inav/src/main/fc/runtime_config.h:198-204` | reshape: only `flags` and `input[4]` are stored |
-| `INPUT_STABILIZED_ROLL/PITCH/YAW/THROTTLE` | `inav/src/main/flight/servos.h:27-30` | same index order |
-| request payload order | `inav/src/main/fc/fc_msp.c:3941-4080` | same field order and scale |
-| reply payload order | `inav/src/main/fc/fc_msp.c:4088-4112` | same field order |
-| `mspWriteSimulatorOSD` RLE grammar | `inav/src/main/fc/fc_msp.c:3697-3830` | same byte grammar; stage 2 only |
-| `isOSDTypeSupportedBySimulator` | `inav/src/main/fc/fc_msp.c:3687-3697` | reshape: a local "canvas has data" predicate |
-| HITL suppresses servo/motor writes | `inav/src/main/fc/fc_core.c:961-974` | same intent; this project suppresses the PWM HAL call, not `writeServos()` |
-| `attitude.values` deci-degree scale | `inav/src/main/fc/fc_msp.c:4108-4110` | same unit in the simulator reply |
+| `MSP_SIMULATOR` (0x201F) | `tools/reference/inav/src/main/msp/msp_protocol_v2_inav.h:60` | same id |
+| `SIMULATOR_MSP_VERSION` (2) | `tools/reference/inav/src/main/fc/runtime_config.h:179` | same value |
+| `SIMULATOR_MODE_HITL` | `tools/reference/inav/src/main/fc/runtime_config.h:24` | same bit (1 << 4) |
+| `HITL_ENABLE` … `HITL_EXTENDED_FLAGS` | `tools/reference/inav/src/main/fc/runtime_config.h:184-196` | same bit positions |
+| `simulatorData_t` | `tools/reference/inav/src/main/fc/runtime_config.h:198-204` | reshape: only `flags` and `input[4]` are stored |
+| `INPUT_STABILIZED_ROLL/PITCH/YAW/THROTTLE` | `tools/reference/inav/src/main/flight/servos.h:27-30` | same index order |
+| request payload order | `tools/reference/inav/src/main/fc/fc_msp.c:3941-4080` | same field order and scale |
+| reply payload order | `tools/reference/inav/src/main/fc/fc_msp.c:4088-4112` | same field order |
+| `mspWriteSimulatorOSD` RLE grammar | `tools/reference/inav/src/main/fc/fc_msp.c:3697-3830` | same byte grammar; stage 2 only |
+| `isOSDTypeSupportedBySimulator` | `tools/reference/inav/src/main/fc/fc_msp.c:3687-3697` | reshape: a local "canvas has data" predicate |
+| HITL suppresses servo/motor writes | `tools/reference/inav/src/main/fc/fc_core.c:961-974` | same intent; this project suppresses the PWM HAL call, not `writeServos()` |
+| `attitude.values` deci-degree scale | `tools/reference/inav/src/main/fc/fc_msp.c:4108-4110` | same unit in the simulator reply |
 
 Plugin facts that constrain this design:
 
@@ -55,11 +55,11 @@ Resolved facts that remove former open questions:
 | plugin iNav-facing sign | plugin truth pitch is positive nose-down (`data.pitch = -theta * 10`), gyro y/z are negated, and control pitch/yaw are negated again before X-Plane | `HITL-plugin/src/simData.cpp:160-166,318-320,335-337` |
 | gyro wire → raw counts | `raw = wire * 32768 / (2000 * 16) = wire * 1.024`, because `controlGyroToQ16` treats raw as Q15 over 2000 dps | `main/control/control.c:115-118`; `main/sensors/calibration.h:8-12` |
 | OSD canvas sizes | PAL 30×16; plugin internal max 60×22 | `HITL-plugin/src/osd.h:13-14,29-33` |
-| OSD character code | 0..511; font atlas is 16 columns; digits and letters are ASCII ('0'..'9', 'A'..'Z') | `HITL-plugin/src/fontanalog.cpp:90-104`; `inav/src/main/io/osd.c:740`; `inav/src/main/io/osd_utils.c:90` |
-| OSD special symbols | `osd_symbols.h` codes, e.g. blank 0x20, degree 0x0B | `inav/src/main/drivers/osd_symbols.h:36,124` |
-| OSD framing | each reply carries one RLE run of at most ~85 bytes; a static cursor advances across replies | `inav/src/main/fc/fc_msp.c:3697-3830` |
-| USB RX overflow | the IDF ring drops new bytes when full; the visible symptom is a truncated frame and a CRC failure | `esp-idf/components/esp_driver_usb_serial_jtag/src/usb_serial_jtag.c:147-151` |
-| ROM log port on C6 | `ESP_ROM_USB_SERIAL_DEVICE_NUM = 3`, and `CONFIG_ESP_CONSOLE_ROM_SERIAL_PORT_NUM = 3`, so `esp_rom_printf` shares USB with MSP | `esp-idf/components/esp_rom/esp32c6/esp_rom_caps.h:13`; `sdkconfig:1338` |
+| OSD character code | 0..511; font atlas is 16 columns; digits and letters are ASCII ('0'..'9', 'A'..'Z') | `HITL-plugin/src/fontanalog.cpp:90-104`; `tools/reference/inav/src/main/io/osd.c:740`; `tools/reference/inav/src/main/io/osd_utils.c:90` |
+| OSD special symbols | `osd_symbols.h` codes, e.g. blank 0x20, degree 0x0B | `tools/reference/inav/src/main/drivers/osd_symbols.h:36,124` |
+| OSD framing | each reply carries one RLE run of at most ~85 bytes; a static cursor advances across replies | `tools/reference/inav/src/main/fc/fc_msp.c:3697-3830` |
+| USB RX overflow | the IDF ring drops new bytes when full; the visible symptom is a truncated frame and a CRC failure | `tools/reference/esp-idf/components/esp_driver_usb_serial_jtag/src/usb_serial_jtag.c:147-151` |
+| ROM log port on C6 | `ESP_ROM_USB_SERIAL_DEVICE_NUM = 3`, and `CONFIG_ESP_CONSOLE_ROM_SERIAL_PORT_NUM = 3`, so `esp_rom_printf` shares USB with MSP | `tools/reference/esp-idf/components/esp_rom/esp32c6/esp_rom_caps.h:13`; `sdkconfig:1338` |
 
 ## 1. Purpose
 
@@ -458,7 +458,7 @@ channel is the rotating `debug[8]` reply slot, not the log and not the CLI
 
 The canvas is 30×16 PAL cells, codes 0..511. Digits and letters use ASCII; the
 remaining symbols use the codes in
-`inav/src/main/drivers/osd_symbols.h` (blank 0x20, degree 0x0B).
+`tools/reference/inav/src/main/drivers/osd_symbols.h` (blank 0x20, degree 0x0B).
 
 A reply carries one run, not a whole screen. Starting at the saved cursor, scan
 rows and encode runs with the iNav grammar: `255` marker, `0` command with

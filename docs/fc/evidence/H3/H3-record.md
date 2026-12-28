@@ -120,7 +120,7 @@ blocks dispatch; deadline comparison across the `uint32_t` wrap.
 FC build:
 
 ```text
-$ . $HOME/esp/esp-idf/export.sh
+$ . tools/reference/esp-idf/export.sh
 $ idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
 ...
 [22/22] ... check_sizes.py ...

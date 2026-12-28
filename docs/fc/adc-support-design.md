@@ -13,8 +13,8 @@ L9/GPIO6(TX)、L10/GPIO7(RX)。GPIO7 不具备 ADC 能力，因此 ADC 使用 GP
 UART1 使用 GPIO6/7。GPIO0/GPIO1 与 GPIO6/GPIO7 仍保留在默认 PWM 请求表中：
 ADC 或 UART1 活动时对应让位（槽为 `-1`），关闭后恢复 PWM。
 
-Authority: iNav 8.0.0，源码树 `/home/felix/Downloads/inav`。本文所有“iNav 行为”
-均以该树的路径与行号为准；不以其它 clone、旧目录（如 `inav-6.0`）或记忆替代。
+Authority: iNav 8.0.0，源码树 `tools/reference/inav`。本文所有“iNav 行为”
+均以该树的路径与行号为准；不以其它 clone、旧参考树（iNav 7.1.0-RC1）或记忆替代。
 
 Platform scope: **ESP32-only**（ESP32-C6 / ESP32-S3）。STM32 平台源码
 `stm32f401/` 只保留，不作设计约束；当前**不为 STM32 预留兼容机制**，包括

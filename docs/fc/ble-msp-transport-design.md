@@ -21,8 +21,8 @@ Scope: ESP32-C6 / ESP32-S3 上，用芯片内 NimBLE 把一个 **VCP 型 serial 
 暴露给固件，作为 MSP/CLI 的字节流传输。既有协议层、MSP 命令、CLI 行为与飞行
 行为不变；仅新增 BLE 运行时控制命令。分阶段交付：阶段 1 先打通串口语义与
 CLI/MSP 通路，阶段 2 再做持久化与 MSP2/Configurator 暴露。
-Authority: iNav 8.0.0 源码树 `/home/felix/Downloads/inav`；上位机契约以
-iNav Configurator 8.0.1 源码 `/home/felix/Downloads/inav-configurator`
+Authority: iNav 8.0.0 源码树 `tools/reference/inav`；上位机契约以
+iNav Configurator 8.0.1 源码 `tools/reference/inav-configurator`
 为准。iNav 自身没有固件内 BLE 协议栈（其板子把 BLE 模块挂在 UART 上，如
 `src/main/target/SPEEDYBEEF405V4/target.h:56`），本设计是 ESP32 特有的传输
 实现；MSP/CLI 行为仍以 iNav 与现有实现为准。
@@ -405,7 +405,7 @@ BLE 广播本地名 = 持久化 CraftName；为空时回退到 TARGET 名
   （初始化/广播/扫描）。
 - 台架验证：`docs/fc/evidence/rf/ble-msp-c6-2026-12-03.md`
   （C6 建链/GATT/窗口；Android + Windows + iPhone；吞吐/共存未验证）。
-- 上位机：`/home/felix/Downloads/inav-configurator/js/connection/connectionBle.js`、
+- 上位机：`tools/reference/inav-configurator/js/connection/connectionBle.js`、
   `js/main.js:97`（8.0.1）。
 - CraftName：iNav `config.h:30,84`、`config.c:125`、`settings.yaml:4033-4038`、
   `cli.c:3762-3769`、`fc_msp.c:1512-1518,3107-3115`。

@@ -11,7 +11,7 @@ unknown name.
 Two references are unioned because neither tree is complete:
 
 * ``tools/reference/project-authority-settings.yaml`` - copy of the declared
-  local authority (``/home/felix/Downloads/inav``), which knows the
+  local authority (``tools/reference/inav``), which knows the
   receiver2/failsafe names.
 * ``tools/reference/inav-8.0.0-settings.yaml`` - copy of the official
   iNavFlight/inav tag 8.0.0, which knows names absent from the local

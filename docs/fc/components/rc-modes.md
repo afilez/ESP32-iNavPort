@@ -13,19 +13,19 @@ and the derived output mode are local additions.
 
 | Symbol | iNav reference | Difference |
 |---|---|---|
-| `boxId_e` | `inav/src/main/fc/rc_modes.h` (`boxId_e`) | 16 boxes are represented (ARM, ANGLE, HORIZON, NAV ALTHOLD, NAV RTH, NAV POSHOLD, MANUAL, FAILSAFE, NAV WP, AIR MODE, NAV LAUNCH, SERVO AUTOTRIM, AUTO TUNE, AUTO LEVEL TRIM, TURN ASSIST, PREARM); internal values are 0..15 in table order, not iNav's full 60-box enum; `BOXID_NONE` stays 255. KILLSWITCH is absent because iNav 8.0 removed it. |
-| `channelRange_t` | `inav/src/main/fc/rc_modes.h:113-116` | identical (`startStep`, `endStep`) |
-| `MODE_STEP_TO_CHANNEL_VALUE` / `CHANNEL_VALUE_TO_STEP` | `inav/src/main/fc/rc_modes.h:101-102` | same 25 us step and truncating conversion; the value-to-step direction clamps to `[0, 48]` exactly like iNav's `constrain()` |
-| `modeActivationCondition_t` | `inav/src/main/fc/rc_modes.h:113-121` | identical field order (`modeId`, `auxChannelIndex`, `range`) |
-| `MAX_MODE_ACTIVATION_CONDITION_COUNT` | `inav/src/main/fc/rc_modes.h` | 40 runtime slots; 12 slots are mirrored through the parameter table (`RC_MODES_PARAM_CONDITION_COUNT`) |
-| `MODE_OPERATOR_*` | `inav/src/main/fc/rc_modes.h:124-127` | name `MODE_OPERATOR_OR/AND` kept; the operator is a parameter (`mode_operator`) instead of a parameter-group struct |
-| `isRangeActive` | `inav/src/main/fc/rc_modes.c:154-166` | same half-open comparison over `rxGetChannelValue(auxChannelIndex + NON_AUX_CHANNEL_COUNT)`; an index beyond the published channel count returns false explicitly, and the offset is computed unsigned so a large index cannot wrap onto a non-aux channel |
-| `updateActivatedModes` | `inav/src/main/fc/rc_modes.c:168-209` | same per-box specified/active counting and OR/AND rule; the mask is a `uint32_t` box mask instead of a bit array |
-| `IS_RC_MODE_ACTIVE` | `inav/src/main/fc/rc_modes.h:136-139` | a function rather than a macro; reads the stored mask |
-| `aux` CLI grammar | `inav/src/main/fc/cli.c:763-804` | same `aux <index> <permanentId> <auxChannel> <start> <end>`; `start`/`end` accept 900..2100 us or 0..48 steps; `aux operator` is a project extension |
-| `MSP_MODE_RANGES` (34) | `inav/src/main/fc/fc_msp.c:746-755` | same 4-byte records `{permanentId, auxChannelIndex, startStep, endStep}`; unused slots are omitted |
-| `MSP_SET_MODE_RANGE` (35) | `inav/src/main/fc/fc_msp.c` | 5-byte request (`slotIndex` + `{permanentId, auxChannelIndex, startStep, endStep}`), same as iNav; the handler validates the slot, permanent id, auxiliary index and both steps. |
-| default mode activation table | `inav/src/main/fc/rc_modes.h` (table shape) | the project default binds only `BOXARM` on aux 0; every other slot is `BOXID_NONE`, so power-on cannot select an attitude mode |
+| `boxId_e` | `tools/reference/inav/src/main/fc/rc_modes.h` (`boxId_e`) | 16 boxes are represented (ARM, ANGLE, HORIZON, NAV ALTHOLD, NAV RTH, NAV POSHOLD, MANUAL, FAILSAFE, NAV WP, AIR MODE, NAV LAUNCH, SERVO AUTOTRIM, AUTO TUNE, AUTO LEVEL TRIM, TURN ASSIST, PREARM); internal values are 0..15 in table order, not iNav's full 60-box enum; `BOXID_NONE` stays 255. KILLSWITCH is absent because iNav 8.0 removed it. |
+| `channelRange_t` | `tools/reference/inav/src/main/fc/rc_modes.h:113-116` | identical (`startStep`, `endStep`) |
+| `MODE_STEP_TO_CHANNEL_VALUE` / `CHANNEL_VALUE_TO_STEP` | `tools/reference/inav/src/main/fc/rc_modes.h:101-102` | same 25 us step and truncating conversion; the value-to-step direction clamps to `[0, 48]` exactly like iNav's `constrain()` |
+| `modeActivationCondition_t` | `tools/reference/inav/src/main/fc/rc_modes.h:113-121` | identical field order (`modeId`, `auxChannelIndex`, `range`) |
+| `MAX_MODE_ACTIVATION_CONDITION_COUNT` | `tools/reference/inav/src/main/fc/rc_modes.h` | 40 runtime slots; 12 slots are mirrored through the parameter table (`RC_MODES_PARAM_CONDITION_COUNT`) |
+| `MODE_OPERATOR_*` | `tools/reference/inav/src/main/fc/rc_modes.h:124-127` | name `MODE_OPERATOR_OR/AND` kept; the operator is a parameter (`mode_operator`) instead of a parameter-group struct |
+| `isRangeActive` | `tools/reference/inav/src/main/fc/rc_modes.c:154-166` | same half-open comparison over `rxGetChannelValue(auxChannelIndex + NON_AUX_CHANNEL_COUNT)`; an index beyond the published channel count returns false explicitly, and the offset is computed unsigned so a large index cannot wrap onto a non-aux channel |
+| `updateActivatedModes` | `tools/reference/inav/src/main/fc/rc_modes.c:168-209` | same per-box specified/active counting and OR/AND rule; the mask is a `uint32_t` box mask instead of a bit array |
+| `IS_RC_MODE_ACTIVE` | `tools/reference/inav/src/main/fc/rc_modes.h:136-139` | a function rather than a macro; reads the stored mask |
+| `aux` CLI grammar | `tools/reference/inav/src/main/fc/cli.c:763-804` | same `aux <index> <permanentId> <auxChannel> <start> <end>`; `start`/`end` accept 900..2100 us or 0..48 steps; `aux operator` is a project extension |
+| `MSP_MODE_RANGES` (34) | `tools/reference/inav/src/main/fc/fc_msp.c:746-755` | same 4-byte records `{permanentId, auxChannelIndex, startStep, endStep}`; unused slots are omitted |
+| `MSP_SET_MODE_RANGE` (35) | `tools/reference/inav/src/main/fc/fc_msp.c` | 5-byte request (`slotIndex` + `{permanentId, auxChannelIndex, startStep, endStep}`), same as iNav; the handler validates the slot, permanent id, auxiliary index and both steps. |
+| default mode activation table | `tools/reference/inav/src/main/fc/rc_modes.h` (table shape) | the project default binds only `BOXARM` on aux 0; every other slot is `BOXID_NONE`, so power-on cannot select an attitude mode |
 | manual-first derivation guard | project addition (no iNav symbol) | `rcModesDeriveOutputMode()` returns STAB only for an active ANGLE/HORIZON box (plus NAV for an active NAV box with a valid solution); ARM, FAILSAFE, AIR MODE, MANUAL or no box all derive MANUAL |
 
 ## 1. Purpose
@@ -161,7 +161,7 @@ The flight mode is a project choice, not an iNav symbol:
 
 KILLSWITCH no longer exists in iNav 8.0 and is not part of this table. Navigation stays above `BOXMANUAL`
 because iNav only enables manual passthrough while
-`navigationRequiresAngleMode()` is false (`inav/src/main/fc/fc_core.c:740`);
+`navigationRequiresAngleMode()` is false (`tools/reference/inav/src/main/fc/fc_core.c:740`);
 `BOXMANUAL` still wins over ANGLE/HORIZON. `BOXFAILSAFE` is deliberately not
 read by the derivation: on its own it falls through to MANUAL, and output
 override during a link loss belongs to the failsafe layer (O4). Only ARM,

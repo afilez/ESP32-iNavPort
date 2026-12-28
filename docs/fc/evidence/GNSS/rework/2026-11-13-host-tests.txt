@@ -19,7 +19,7 @@ S3 build:
   Generated .../build_s3/sensor_converter.bin
   sensor_converter.bin binary size 0x90dc0 bytes. Smallest app partition is 0x100000 bytes. 0x6f240 bytes (43%) free.
   Project build complete.
-  Command: . /home/felix/esp/esp-idf/export.sh && idf.py -B build_s3 -D SDKCONFIG=sdkconfig.fc_s3_gy87 build
+  Command: . tools/reference/esp-idf/export.sh && idf.py -B build_s3 -D SDKCONFIG=sdkconfig.fc_s3_gy87 build
   Runtime/bench: not validated.
 
 $ python3 tools/param_inav_index_check.py

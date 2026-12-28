@@ -33,7 +33,7 @@ die() {
 
 load_idf() {
     command -v idf.py > /dev/null 2>&1 && return 0
-    local candidate=${IDF_PATH:-$HOME/esp/esp-idf}
+    local candidate=${IDF_PATH:-$ROOT/tools/reference/esp-idf}
     [ -f "$candidate/export.sh" ] || die "idf.py not found and no ESP-IDF at $candidate"
     # shellcheck disable=SC1091
     . "$candidate/export.sh" > /dev/null 2>&1

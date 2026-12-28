@@ -2,7 +2,7 @@
 """MSP / CLI probe for the sensor_converter FC bench board.
 
 Why this file exists: the previous round rebuilt equivalent throwaway scripts
-in /tmp on every turn, which left no artifact and made page-level conformance
+outside the tree on every turn, which left no artifact and made page-level conformance
 unrepeatable. Keep it in the tree, extend it instead of rewriting it.
 
 Board: /dev/ttyACM1 is the ESP32-C6FH4 running this firmware.

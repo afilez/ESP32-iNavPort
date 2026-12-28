@@ -1,7 +1,7 @@
 # Logic audit — 241 common MSP/CLI commands
 
 This directory holds the 2026-11 logic audit of the commands shared by iNav 8.0.0
-(`/home/felix/Downloads/inav`) and this firmware. It is a source-derived audit:
+(`tools/reference/inav`) and this firmware. It is a source-derived audit:
 no wire capture and no hardware run were used.
 
 ## Method

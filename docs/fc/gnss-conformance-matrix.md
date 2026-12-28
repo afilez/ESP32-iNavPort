@@ -10,7 +10,7 @@ Status: **host-tested; bench partially user-confirmed; S3 build PASS (runtime no
 - A2 was withdrawn on 2026-11-13; see `gnss-acceptance-tests.md`.
 - Evidence: `docs/fc/evidence/GNSS/rework/2026-11-13-host-tests.txt`.
 
-Reference firmware: iNav 8.0.0 at `/home/felix/Downloads/inav`.
+Reference firmware: iNav 8.0.0 at `tools/reference/inav`.
 
 ## 1. Observable surfaces
 

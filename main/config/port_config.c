@@ -2,7 +2,7 @@
  * Runtime serial-port configuration implementation.
  *
  * The persisted shape follows iNav 7.1.0-RC1 serialConfig_t
- * (inav-6.0/src/main/io/serial.h:123-135).  Validation is whole-table: a
+ * (tools/reference/inav-7.1.0-rc1/src/main/io/serial.h:123-135).  Validation is whole-table: a
  * caller builds a candidate, this module validates it and only then replaces
  * the live serialConfig and the read-only legacy parameter mirrors.
  */
@@ -46,7 +46,7 @@ static portConfig_t s_bootPortCfg;
 static bool s_bootSerialCaptured;
 static bool s_bootPortCaptured;
 
-/* iNav 7.1.0-RC1 baudRates[] (inav-6.0/src/main/io/serial.c:104-105). */
+/* iNav 7.1.0-RC1 baudRates[] (tools/reference/inav-7.1.0-rc1/src/main/io/serial.c:104-105). */
 static const uint32_t s_baudRates[] = {
     0u,     1200u,   2400u,   4800u,   9600u,   19200u,  38400u,
     57600u, 115200u, 230400u, 250000u, 460800u, 921600u, 1000000u,

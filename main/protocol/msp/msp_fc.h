@@ -42,7 +42,8 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
 uint8_t mspFcServoCount(void);
 
 /*
- * Fill the 9-byte MSP2_INAV_MIXER payload (inav-6.0 fc_msp.c:1493-1501):
+ * Fill the 9-byte MSP2_INAV_MIXER payload
+ * (tools/reference/inav-7.1.0-rc1/src/main/fc/fc_msp.c:1493-1501):
  * zero motors, platformType airplane, preset 24 and MAX_SUPPORTED_SERVOS (16).
  */
 void mspFcWriteInavMixer(uint8_t *reply);
@@ -108,7 +109,7 @@ void mspFcWriteInavMixer(uint8_t *reply);
  * LED page.  The board has one onboard status WS2812 whose DOUT is not routed
  * (docs/fc/components/h6-ws2812-status-led.md), so there is no user strip and
  * the page answers with iNav's empty configuration.  Ids from
- * inav-6.0/src/main/msp/msp_protocol.h and msp_protocol_v2_inav.h.
+ * tools/reference/inav-7.1.0-rc1/src/main/msp/msp_protocol.h and msp_protocol_v2_inav.h.
  */
 #define MSP_FC_LED_COLORS               46  /* iNav msp_protocol.h:145 */
 #define MSP_FC_SET_LED_COLORS           47  /* iNav msp_protocol.h:146 */
@@ -298,7 +299,7 @@ uint16_t mspFcSnapshotCycleTimeUs(void);
 
 /* MSP_ACTIVEBOXES (113) and the MSP2_INAV_STATUS box bitmap. Bit i is the
  * box at index i of the MSP_BOXIDS reply (iNav packBoxModeFlags,
- * inav-6.0/src/main/fc/fc_msp_box.c:371-444). The console and the MSP writers
+ * tools/reference/inav-7.1.0-rc1/src/main/fc/fc_msp_box.c:371-444). The console and the MSP writers
  * walk the runtime active list, so the strong implementation returns
  * rcModesPackBoxModeFlags(). */
 uint32_t mspFcSnapshotActiveBoxes(void);

@@ -39,7 +39,7 @@ This document records the findings. It is not an implementation plan.
 
 ### 2.1 Version caveat
 
-The reference tree at `/home/felix/Downloads/inav-6.0` is **iNav 7.1.0-RC1** (the directory name is misleading):
+The reference tree at `tools/reference/inav-7.1.0-rc1` is **iNav 7.1.0-RC1** (the directory name is misleading):
 
 ```
 git describe --tags  ->  7.1.0-RC1

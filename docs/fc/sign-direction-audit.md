@@ -4,7 +4,7 @@ Status: **iNav-native sign contract implemented in the working tree
 (2026-11-11)** — host-tested and firmware-build-tested; hardware motion
 verification pending.
 
-Authority: **iNav 8.0.0** source in `/home/felix/Downloads/inav`.
+Authority: **iNav 8.0.0** source in `tools/reference/inav`.
 The project's own comments and `docs/fc/02-coordinate-and-units.md` are
 treated as *claims to verify*, not as the reference.
 

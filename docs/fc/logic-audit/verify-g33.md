@@ -1,7 +1,7 @@
 # Counterexample verification of g33.md
 
-Baseline: iNav 8.0.0 (`/home/felix/Downloads/inav`) vs project
-(`/home/felix/Downloads/sensor_converter`). Observable = reply bytes, stored
+Baseline: iNav 8.0.0 (`tools/reference/inav`) vs project
+(this repository). Observable = reply bytes, stored
 state, timing, error frame.
 
 ### 0x2000 MSP2_INAV_STATUS

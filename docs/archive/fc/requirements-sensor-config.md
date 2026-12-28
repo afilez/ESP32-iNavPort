@@ -5,7 +5,7 @@
 Status: **需求收集，未实现**
 Recorded: 2026-10-29
 Target: `FC_C6_GY87`
-Reference: `/home/felix/Downloads/inav/src/main/fc/settings.yaml` (iNav 8.0.0)
+Reference: `tools/reference/inav/src/main/fc/settings.yaml` (iNav 8.0.0)
 
 这些项「明显会在本固件中用到」，当前不是缺失就是空壳。本文件只记录需求与
 现状证据，不含实现方案。

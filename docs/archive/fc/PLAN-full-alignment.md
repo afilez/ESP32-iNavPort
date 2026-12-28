@@ -178,7 +178,7 @@ uint32_t featureCurrentMask(void);
 
 | 表 | 来源 | 每行内容 | 用途 |
 |---|---|---|---|
-| CLI 命令表 | `inav-6.0/src/main/fc/cli.c` 的 `CLI_COMMAND_DEF` 全量 | 命令名、iNav 函数、行号、格式串、校验范围、本树状态（已实现/偏差/漏项/无硬件） | 防止再出现 `resource` 这种漏项、`mixer` 这种语义自创 |
+| CLI 命令表 | `tools/reference/inav-7.1.0-rc1/src/main/fc/cli.c` 的 `CLI_COMMAND_DEF` 全量 | 命令名、iNav 函数、行号、格式串、校验范围、本树状态（已实现/偏差/漏项/无硬件） | 防止再出现 `resource` 这种漏项、`mixer` 这种语义自创 |
 | MSP 命令表 | `msp_protocol.h` + `fc_msp.c` 全量 | 命令号、名称、请求/响应长度、字段顺序、本树状态 | 防止 `MSP_SERVO` 长度、`MSP_SET_FEATURE` 缺失这类问题 |
 | 参数表 | `settings.yaml` 全量 | 名称、类型、范围、默认值、**enum 值表**、本树状态 | 防止 `acc_hardware` 这类"值对但没名称" |
 | 内核状态表 | `PG_*` 块 + 混控/输出/传感器 | 块名、宽度、字段、本树现状 | 作为 v19 存储设计的输入 |
@@ -207,7 +207,7 @@ uint32_t featureCurrentMask(void);
 ## 6. 已定位的根因（不再是待定位）
 
 `MSP_SET_MODE_RANGE` + `MSP_EEPROM_WRITE` 重启丢失已被实证：**不是保存逻辑，
-是 `esp_timer` 任务栈溢出导致设备 panic 重启**。证据：`/tmp/msp_bridge.log`
+是 `esp_timer` 任务栈溢出导致设备 panic 重启**。证据：`build/msp_bridge.log`
 中 15 次 `Guru Meditation ... Stack protection fault, task "esp_timer"`，栈指针
 低于边界起点。
 

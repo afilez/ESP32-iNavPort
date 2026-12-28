@@ -138,7 +138,7 @@ Baseline before this session was 21 tests; the new `test_hal_pwm` is the
 FC build:
 
 ```text
-$ . $HOME/esp/esp-idf/export.sh
+$ . tools/reference/esp-idf/export.sh
 $ idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
 sensor_converter.bin binary size 0x3a6f0 bytes. Smallest app partition is 0x100000 bytes. 0xc5910 bytes (77%) free.
 Project build complete.

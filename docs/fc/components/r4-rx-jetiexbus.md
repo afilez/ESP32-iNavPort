@@ -9,50 +9,50 @@ Implementation: `main/rx/rx_jetiexbus.c/.h`, `main/protocol/jeti/jeti_exbus_prot
 
 ## 0. Provenance
 
-This provider ports iNav 8.0.0 `inav/src/main/rx/jetiexbus.c` and
-`inav/src/main/rx/jetiexbus.h`. Every public symbol in §3 is listed below.
+This provider ports iNav 8.0.0 `tools/reference/inav/src/main/rx/jetiexbus.c` and
+`tools/reference/inav/src/main/rx/jetiexbus.h`. Every public symbol in §3 is listed below.
 Project-only request-mailbox and polled-service symbols are `CUSTOM` and carry
 the D23-D30 decision that justifies them (see
 `docs/fc/03-interface-and-acceptance.md` §4).
 
 | Public symbol | iNav reference (path:line) | Difference |
 |---|---|---|
-| `EXBUS_HEADER_LEN` | `inav/src/main/rx/jetiexbus.h:20` | same (6) |
-| `EXBUS_CRC_LEN` | `inav/src/main/rx/jetiexbus.h:21` | same (2) |
-| `EXBUS_OVERHEAD` | `inav/src/main/rx/jetiexbus.h:22` | same (header + CRC) |
-| `EXBUS_MAX_CHANNEL_FRAME_SIZE` | `inav/src/main/rx/jetiexbus.h:23` | same (40 with 16 channels) |
-| `EXBUS_MAX_REQUEST_FRAME_SIZE` | `inav/src/main/rx/jetiexbus.h:24` | same (9) |
-| `EXBUS_EX_REQUEST` | `inav/src/main/rx/jetiexbus.h:26` | same (`0x3A`) |
-| `EXBUS_HEADER_SYNC` | `inav/src/main/rx/jetiexbus.h:29` | same enum spelling and value (0) |
-| `EXBUS_HEADER_REQ` | `inav/src/main/rx/jetiexbus.h:30` | same |
-| `EXBUS_HEADER_MSG_LEN` | `inav/src/main/rx/jetiexbus.h:31` | same |
-| `EXBUS_HEADER_PACKET_ID` | `inav/src/main/rx/jetiexbus.h:32` | same |
-| `EXBUS_HEADER_DATA_ID` | `inav/src/main/rx/jetiexbus.h:33` | same |
-| `EXBUS_HEADER_SUBLEN` | `inav/src/main/rx/jetiexbus.h:34` | same |
-| `EXBUS_HEADER_DATA` | `inav/src/main/rx/jetiexbus.h:35` | same |
-| `EXBUS_STATE_ZERO` | `inav/src/main/rx/jetiexbus.h:39` | same (0) |
-| `EXBUS_STATE_IN_PROGRESS` | `inav/src/main/rx/jetiexbus.h:40` | same (1) |
-| `EXBUS_STATE_RECEIVED` | `inav/src/main/rx/jetiexbus.h:41` | same (2) |
-| `EXBUS_STATE_PROCESSED` | `inav/src/main/rx/jetiexbus.h:42` | same (3) |
-| `JETIEXBUS_CHANNEL_COUNT` | `inav/src/main/rx/jetiexbus.c:70` | same (16 without `USE_34CHANNELS`) |
-| `JETIEXBUS_BAUDRATE` | `inav/src/main/rx/jetiexbus.c:63` | same (125000) |
-| `EXBUS_MIN_FRAME_GAP_US` | `inav/src/main/rx/jetiexbus.c:65` | `rename` of `JETIEXBUS_MIN_FRAME_GAP`; same value (1000 us) and strict `>` compare |
-| `EXBUS_START_CHANNEL_FRAME` | `inav/src/main/rx/jetiexbus.c:74` | same (`0x3E`) |
-| `EXBUS_START_REQUEST_FRAME` | `inav/src/main/rx/jetiexbus.c:75` | same (`0x3D`) |
-| `EXBUS_JETIBOX_REQUEST` | `inav/src/main/rx/jetiexbus.c:76` | same (`0x3B`) |
-| `EXBUS_CHANNELDATA` | `inav/src/main/rx/jetiexbus.c:78` | same (`0x3E03` header word) |
-| `EXBUS_CHANNELDATA_DATA_REQUEST` | `inav/src/main/rx/jetiexbus.c:79` | same (`0x3E01` header word) |
-| `EXBUS_TELEMETRY_REQUEST` | `inav/src/main/rx/jetiexbus.c:80` | same (`0x3D01` header word) |
-| `jetiExBusCalcCRC16` | `inav/src/main/rx/jetiexbus.c:101-114` | same algorithm and name |
-| `calcCRC8` | `inav/src/main/telemetry/jetiexbus.c:195-203` | same algorithm; single implementation lives in `main/protocol/jeti/jeti_exbus_protocol.c` and is shared with P5 |
-| `RX_PROVIDER_JETIEXBUS` | `inav/src/main/rx/rx.h:79` (`SERIALRX_JETIEXBUS`) | `rename`; local provider enum value 3 (appended), MSP value 5 (`design §4.1`) |
-| `jetiExBusRxContext_t` | `inav/src/main/rx/jetiexbus.c:84-98` | `CUSTOM`; D23/D28, per-instance parser context replaces iNav file-scope single-instance statics |
-| `jetiExbusRxInit` | `inav/src/main/rx/jetiexbus.c:263-288` (`jetiExBusInit`) | `rename`; D23/D28, project `serialRxInit()` dispatch; port is opened by R1 `openInstance()` through `serial_port`, not inside the provider; `invertRx` fixed false (D27) |
+| `EXBUS_HEADER_LEN` | `tools/reference/inav/src/main/rx/jetiexbus.h:20` | same (6) |
+| `EXBUS_CRC_LEN` | `tools/reference/inav/src/main/rx/jetiexbus.h:21` | same (2) |
+| `EXBUS_OVERHEAD` | `tools/reference/inav/src/main/rx/jetiexbus.h:22` | same (header + CRC) |
+| `EXBUS_MAX_CHANNEL_FRAME_SIZE` | `tools/reference/inav/src/main/rx/jetiexbus.h:23` | same (40 with 16 channels) |
+| `EXBUS_MAX_REQUEST_FRAME_SIZE` | `tools/reference/inav/src/main/rx/jetiexbus.h:24` | same (9) |
+| `EXBUS_EX_REQUEST` | `tools/reference/inav/src/main/rx/jetiexbus.h:26` | same (`0x3A`) |
+| `EXBUS_HEADER_SYNC` | `tools/reference/inav/src/main/rx/jetiexbus.h:29` | same enum spelling and value (0) |
+| `EXBUS_HEADER_REQ` | `tools/reference/inav/src/main/rx/jetiexbus.h:30` | same |
+| `EXBUS_HEADER_MSG_LEN` | `tools/reference/inav/src/main/rx/jetiexbus.h:31` | same |
+| `EXBUS_HEADER_PACKET_ID` | `tools/reference/inav/src/main/rx/jetiexbus.h:32` | same |
+| `EXBUS_HEADER_DATA_ID` | `tools/reference/inav/src/main/rx/jetiexbus.h:33` | same |
+| `EXBUS_HEADER_SUBLEN` | `tools/reference/inav/src/main/rx/jetiexbus.h:34` | same |
+| `EXBUS_HEADER_DATA` | `tools/reference/inav/src/main/rx/jetiexbus.h:35` | same |
+| `EXBUS_STATE_ZERO` | `tools/reference/inav/src/main/rx/jetiexbus.h:39` | same (0) |
+| `EXBUS_STATE_IN_PROGRESS` | `tools/reference/inav/src/main/rx/jetiexbus.h:40` | same (1) |
+| `EXBUS_STATE_RECEIVED` | `tools/reference/inav/src/main/rx/jetiexbus.h:41` | same (2) |
+| `EXBUS_STATE_PROCESSED` | `tools/reference/inav/src/main/rx/jetiexbus.h:42` | same (3) |
+| `JETIEXBUS_CHANNEL_COUNT` | `tools/reference/inav/src/main/rx/jetiexbus.c:70` | same (16 without `USE_34CHANNELS`) |
+| `JETIEXBUS_BAUDRATE` | `tools/reference/inav/src/main/rx/jetiexbus.c:63` | same (125000) |
+| `EXBUS_MIN_FRAME_GAP_US` | `tools/reference/inav/src/main/rx/jetiexbus.c:65` | `rename` of `JETIEXBUS_MIN_FRAME_GAP`; same value (1000 us) and strict `>` compare |
+| `EXBUS_START_CHANNEL_FRAME` | `tools/reference/inav/src/main/rx/jetiexbus.c:74` | same (`0x3E`) |
+| `EXBUS_START_REQUEST_FRAME` | `tools/reference/inav/src/main/rx/jetiexbus.c:75` | same (`0x3D`) |
+| `EXBUS_JETIBOX_REQUEST` | `tools/reference/inav/src/main/rx/jetiexbus.c:76` | same (`0x3B`) |
+| `EXBUS_CHANNELDATA` | `tools/reference/inav/src/main/rx/jetiexbus.c:78` | same (`0x3E03` header word) |
+| `EXBUS_CHANNELDATA_DATA_REQUEST` | `tools/reference/inav/src/main/rx/jetiexbus.c:79` | same (`0x3E01` header word) |
+| `EXBUS_TELEMETRY_REQUEST` | `tools/reference/inav/src/main/rx/jetiexbus.c:80` | same (`0x3D01` header word) |
+| `jetiExBusCalcCRC16` | `tools/reference/inav/src/main/rx/jetiexbus.c:101-114` | same algorithm and name |
+| `calcCRC8` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:195-203` | same algorithm; single implementation lives in `main/protocol/jeti/jeti_exbus_protocol.c` and is shared with P5 |
+| `RX_PROVIDER_JETIEXBUS` | `tools/reference/inav/src/main/rx/rx.h:79` (`SERIALRX_JETIEXBUS`) | `rename`; local provider enum value 3 (appended), MSP value 5 (`design §4.1`) |
+| `jetiExBusRxContext_t` | `tools/reference/inav/src/main/rx/jetiexbus.c:84-98` | `CUSTOM`; D23/D28, per-instance parser context replaces iNav file-scope single-instance statics |
+| `jetiExbusRxInit` | `tools/reference/inav/src/main/rx/jetiexbus.c:263-288` (`jetiExBusInit`) | `rename`; D23/D28, project `serialRxInit()` dispatch; port is opened by R1 `openInstance()` through `serial_port`, not inside the provider; `invertRx` fixed false (D27) |
 | `jetiExbusPortId` | — | `CUSTOM`; D23/D28, returns the active JETIEXBUS RX identifier or `-1`, replacing the iNav global `jetiExBusPort` pointer |
-| `jetiExbusTakeRequest` | `inav/src/main/rx/jetiexbus.c:86-96` | `CUSTOM`; D23/D28, non-destructive copy of `jetiExBusRequestFrame` + `jetiTimeStampRequest` while request state is `RECEIVED` (iNav telemetry reads the globals directly) |
-| `jetiExbusMarkProcessed` | `inav/src/main/rx/jetiexbus.h:42` | `CUSTOM`; D28, sets the request state to `EXBUS_STATE_PROCESSED` |
-| `jetiExbusResetRequest` | `inav/src/main/rx/jetiexbus.h:39` | `CUSTOM`; D25/D28, sets the request state to `EXBUS_STATE_ZERO` |
-| `rxServiceJeti` | `inav/src/main/rx/jetiexbus.c:155-235` (ISR parser) | `CUSTOM`; D25/D28, project 500 Hz polled service entry on `rx.h`; batch-reads and drives the per-instance parser, does not publish channels |
+| `jetiExbusTakeRequest` | `tools/reference/inav/src/main/rx/jetiexbus.c:86-96` | `CUSTOM`; D23/D28, non-destructive copy of `jetiExBusRequestFrame` + `jetiTimeStampRequest` while request state is `RECEIVED` (iNav telemetry reads the globals directly) |
+| `jetiExbusMarkProcessed` | `tools/reference/inav/src/main/rx/jetiexbus.h:42` | `CUSTOM`; D28, sets the request state to `EXBUS_STATE_PROCESSED` |
+| `jetiExbusResetRequest` | `tools/reference/inav/src/main/rx/jetiexbus.h:39` | `CUSTOM`; D25/D28, sets the request state to `EXBUS_STATE_ZERO` |
+| `rxServiceJeti` | `tools/reference/inav/src/main/rx/jetiexbus.c:155-235` (ISR parser) | `CUSTOM`; D25/D28, project 500 Hz polled service entry on `rx.h`; batch-reads and drives the per-instance parser, does not publish channels |
 
 ## 1. Purpose
 

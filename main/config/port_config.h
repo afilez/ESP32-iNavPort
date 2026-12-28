@@ -13,7 +13,7 @@
  * serialPortToRow() instead of assuming a row number is a runtime port.
  *
  * The persisted form is the iNav 7.1.0-RC1 serialConfig_t
- * (inav-6.0/src/main/io/serial.h:123-135): one function bitmask plus four
+ * (tools/reference/inav-7.1.0-rc1/src/main/io/serial.h:123-135): one function bitmask plus four
  * baud-rate indices (msp, gps, telemetry, peripheral) per port.  Validation
  * and commit are atomic: a caller mutates a copy and the whole table is
  * re-validated before it replaces the live configuration.
@@ -117,7 +117,7 @@ static inline int serialRowFromIdentifier(uint8_t identifier)
 }
 
 /*
- * Full iNav serialPortFunction_e wire bits (iNav/src/main/io/serial.h:33-56).
+ * Full iNav serialPortFunction_e wire bits (tools/reference/inav/src/main/io/serial.h:33-56).
  *
  * This is the complete set a Configurator may store.  It is deliberately
  * separate from the local consumer functions (portFunction_t): a wire mask
@@ -139,7 +139,7 @@ static inline int serialRowFromIdentifier(uint8_t identifier)
 #define SERIAL_FUNCTION_VTX_TRAMP                  (1u << 12)
 /*
  * Project extension: bit 13 is iNav SERIAL_FUNCTION_UNUSED_1, the former
- * UAV_INTERCONNECT (/home/felix/Downloads/inav/src/main/io/serial.h:47).  This
+ * UAV_INTERCONNECT (tools/reference/inav/src/main/io/serial.h:47).  This
  * firmware reuses that already-reserved wire bit for the IBUS accessory
  * master.  The persisted functionMask keeps the iNav value; nothing above bit
  * 27 is invented.  The Configurator has no entry for id 13, so this usage is
@@ -341,7 +341,7 @@ bool portConfigPortHasSbusOutput(uint8_t port);
 bool portConfigMaskAllowed(uint32_t mask, char *err, size_t errLen,
                            uint8_t port);
 
-/* iNav 7.1.0-RC1 baudRates[] (inav-6.0/src/main/io/serial.c:104-105). */
+/* iNav 7.1.0-RC1 baudRates[] (tools/reference/inav-7.1.0-rc1/src/main/io/serial.c:104-105). */
 uint8_t serialBaudCount(void);
 uint32_t serialBaudRate(uint8_t index);
 uint8_t serialBaudIndex(uint32_t baud);

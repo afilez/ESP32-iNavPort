@@ -9,82 +9,82 @@ Implementation: `main/rc/failsafe.c/.h`
 
 ## 0. Provenance
 
-This service ports iNav 8.0.0 `inav/src/main/flight/failsafe.h` and
-`inav/src/main/flight/failsafe.c`. Project bindings, including the weak
+This service ports iNav 8.0.0 `tools/reference/inav/src/main/flight/failsafe.h` and
+`tools/reference/inav/src/main/flight/failsafe.c`. Project bindings, including the weak
 external hooks used by reduced host targets, are specified in
 `docs/fc/failsafe-chain-design.md` §5.3 and §9. Every public symbol in §3 is
 listed here.
 
 | Public symbol | iNav reference (path:line) | Difference |
 |---|---|---|
-| `USE_GPS_FIX_ESTIMATION` | `inav/src/main/target/common.h:75` | same compile-time default (1) |
-| `FAILSAFE_POWER_ON_DELAY_US` | `inav/src/main/flight/failsafe.h:22` | same |
-| `MILLIS_PER_TENTH_SECOND` | `inav/src/main/flight/failsafe.h:23` | same |
-| `MILLIS_PER_SECOND` | `inav/src/main/flight/failsafe.h:24` | same |
-| `PERIOD_OF_1_SECONDS` | `inav/src/main/flight/failsafe.h:25` | same value; literal 1000 ms |
-| `PERIOD_OF_3_SECONDS` | `inav/src/main/flight/failsafe.h:26` | same value; literal 3000 ms |
-| `PERIOD_OF_30_SECONDS` | `inav/src/main/flight/failsafe.h:27` | same value; literal 30000 ms |
-| `PERIOD_RXDATA_FAILURE` | `inav/src/main/flight/failsafe.h:28` | same |
-| `PERIOD_RXDATA_RECOVERY` | `inav/src/main/flight/failsafe.h:29` | same |
-| `failsafeConfig_t` | `inav/src/main/flight/failsafe.h:32` | same field set and order |
-| `failsafeConfig_t.failsafe_throttle_low_delay` | `inav/src/main/flight/failsafe.h:33` | same |
-| `failsafeConfig_t.failsafe_delay` | `inav/src/main/flight/failsafe.h:34` | same |
-| `failsafeConfig_t.failsafe_recovery_delay` | `inav/src/main/flight/failsafe.h:35` | same |
-| `failsafeConfig_t.failsafe_off_delay` | `inav/src/main/flight/failsafe.h:36` | same |
-| `failsafeConfig_t.failsafe_procedure` | `inav/src/main/flight/failsafe.h:37` | same |
-| `failsafeConfig_t.failsafe_fw_roll_angle` | `inav/src/main/flight/failsafe.h:39` | same |
-| `failsafeConfig_t.failsafe_fw_pitch_angle` | `inav/src/main/flight/failsafe.h:40` | same |
-| `failsafeConfig_t.failsafe_fw_yaw_rate` | `inav/src/main/flight/failsafe.h:41` | same |
-| `failsafeConfig_t.failsafe_stick_motion_threshold` | `inav/src/main/flight/failsafe.h:42` | same |
-| `failsafeConfig_t.failsafe_min_distance` | `inav/src/main/flight/failsafe.h:43` | same |
-| `failsafeConfig_t.failsafe_min_distance_procedure` | `inav/src/main/flight/failsafe.h:44` | same |
-| `failsafeConfig_t.failsafe_mission_delay` | `inav/src/main/flight/failsafe.h:45` | same |
-| `failsafeConfig_t.failsafe_gps_fix_estimation_delay` | `inav/src/main/flight/failsafe.h:47` | same (under `USE_GPS_FIX_ESTIMATION`) |
-| `s_failsafeConfig` | `inav/src/main/flight/failsafe.h:51` | `rename`; `s_` static/global prefix convention over iNav `failsafeConfig` |
-| `failsafePhase_e` | `inav/src/main/flight/failsafe.h:53` | same names and order |
-| `FAILSAFE_IDLE` | `inav/src/main/flight/failsafe.h:54` | same |
-| `FAILSAFE_RX_LOSS_DETECTED` | `inav/src/main/flight/failsafe.h:59` | same |
-| `FAILSAFE_RX_LOSS_IDLE` | `inav/src/main/flight/failsafe.h:68` | same |
-| `FAILSAFE_RETURN_TO_HOME` | `inav/src/main/flight/failsafe.h:76` | same |
-| `FAILSAFE_LANDING` | `inav/src/main/flight/failsafe.h:84` | same |
-| `FAILSAFE_LANDED` | `inav/src/main/flight/failsafe.h:96` | same |
-| `FAILSAFE_RX_LOSS_MONITORING` | `inav/src/main/flight/failsafe.h:103` | same |
-| `FAILSAFE_RX_LOSS_RECOVERED` | `inav/src/main/flight/failsafe.h:109` | same |
-| `failsafeRxLinkState_e` | `inav/src/main/flight/failsafe.h:116` | same names and order |
-| `FAILSAFE_RXLINK_DOWN` | `inav/src/main/flight/failsafe.h:117` | same |
-| `FAILSAFE_RXLINK_UP` | `inav/src/main/flight/failsafe.h:118` | same |
-| `failsafeProcedure_e` | `inav/src/main/flight/failsafe.h:121` | same names and order |
-| `FAILSAFE_PROCEDURE_AUTO_LANDING` | `inav/src/main/flight/failsafe.h:122` | same |
-| `FAILSAFE_PROCEDURE_DROP_IT` | `inav/src/main/flight/failsafe.h:123` | same |
-| `FAILSAFE_PROCEDURE_RTH` | `inav/src/main/flight/failsafe.h:124` | same |
-| `FAILSAFE_PROCEDURE_NONE` | `inav/src/main/flight/failsafe.h:125` | same |
-| `failsafeState_t` | `inav/src/main/flight/failsafe.h:140` | `reshape`; `timeMs_t` fields are `uint32_t`, other fields same name/order |
-| `failsafeRcCommand_t` | `inav/src/main/fc/rc_controls.c:76` | `CUSTOM`; PROJECT_INTEGRATION per `failsafe-chain-design.md` §5.3/§9.4, aggregates iNav `rcCommand[]` |
-| `failsafeRcCommand_t.roll` | `inav/src/main/fc/rc_controls.c:76` | `CUSTOM`; same units, struct field per `failsafe-chain-design.md` §9.4 |
-| `failsafeRcCommand_t.pitch` | `inav/src/main/fc/rc_controls.c:76` | `CUSTOM`; same units, struct field per `failsafe-chain-design.md` §9.4 |
-| `failsafeRcCommand_t.yaw` | `inav/src/main/fc/rc_controls.c:76` | `CUSTOM`; same units, struct field per `failsafe-chain-design.md` §9.4 |
-| `failsafeRcCommand_t.throttleUs` | `inav/src/main/fc/rc_controls.c:76` | `CUSTOM`; same units, struct field per `failsafe-chain-design.md` §9.4 |
-| `failsafeInit` | `inav/src/main/flight/failsafe.h:164` | same |
-| `failsafeReset` | `inav/src/main/flight/failsafe.h:165` | same |
-| `failsafeStartMonitoring` | `inav/src/main/flight/failsafe.h:167` | same |
-| `failsafeUpdateState` | `inav/src/main/flight/failsafe.h:168` | same |
-| `failsafePhase` | `inav/src/main/flight/failsafe.h:170` | same |
-| `failsafeIsMonitoring` | `inav/src/main/flight/failsafe.h:171` | same |
-| `failsafeIsActive` | `inav/src/main/flight/failsafe.h:172` | same |
-| `failsafeIsReceivingRxData` | `inav/src/main/flight/failsafe.h:173` | same |
-| `failsafeOnRxSuspend` | `inav/src/main/flight/failsafe.h:174` | same |
-| `failsafeOnRxResume` | `inav/src/main/flight/failsafe.h:175` | same |
-| `failsafeMayRequireNavigationMode` | `inav/src/main/flight/failsafe.h:176` | same |
-| `failsafeApplyControlInput` | `inav/src/main/flight/failsafe.h:177` | `reshape`; takes `failsafeRcCommand_t *out` instead of writing iNav's global `rcCommand` (`failsafe-chain-design.md` §5.3) |
-| `failsafeRequiresAngleMode` | `inav/src/main/flight/failsafe.h:178` | same |
-| `failsafeShouldApplyControlInput` | `inav/src/main/flight/failsafe.h:179` | same |
-| `failsafeBypassNavigation` | `inav/src/main/flight/failsafe.h:180` | same |
-| `failsafeUpdateRcCommandValues` | `inav/src/main/flight/failsafe.h:181` | `reshape`; takes `const failsafeRcCommand_t *cmd` instead of reading the global (`failsafe-chain-design.md` §5.3) |
-| `failsafeOnValidDataReceived` | `inav/src/main/flight/failsafe.h:183` | same |
-| `failsafeOnValidDataFailed` | `inav/src/main/flight/failsafe.h:184` | same |
-| `failsafeArmingDisabledBySystem` | `inav/src/main/fc/runtime_config.h:27` | `CUSTOM`; PROJECT_INTEGRATION getter for the `ARMING_DISABLED_FAILSAFE_SYSTEM` latch (`failsafe-chain-design.md` §5.3/§6.9) |
-| `failsafeArmingDisabledByRxLink` | `inav/src/main/fc/runtime_config.h:38` | `CUSTOM`; PROJECT_INTEGRATION live getter for `ARMING_DISABLED_RC_LINK` (`failsafe-chain-design.md` §6.13) |
-| `checkGPSFixFailsafe` | `inav/src/main/flight/failsafe.c:381` | same; project also declares it in `failsafe.h` under `USE_GPS_FIX_ESTIMATION` |
+| `USE_GPS_FIX_ESTIMATION` | `tools/reference/inav/src/main/target/common.h:75` | same compile-time default (1) |
+| `FAILSAFE_POWER_ON_DELAY_US` | `tools/reference/inav/src/main/flight/failsafe.h:22` | same |
+| `MILLIS_PER_TENTH_SECOND` | `tools/reference/inav/src/main/flight/failsafe.h:23` | same |
+| `MILLIS_PER_SECOND` | `tools/reference/inav/src/main/flight/failsafe.h:24` | same |
+| `PERIOD_OF_1_SECONDS` | `tools/reference/inav/src/main/flight/failsafe.h:25` | same value; literal 1000 ms |
+| `PERIOD_OF_3_SECONDS` | `tools/reference/inav/src/main/flight/failsafe.h:26` | same value; literal 3000 ms |
+| `PERIOD_OF_30_SECONDS` | `tools/reference/inav/src/main/flight/failsafe.h:27` | same value; literal 30000 ms |
+| `PERIOD_RXDATA_FAILURE` | `tools/reference/inav/src/main/flight/failsafe.h:28` | same |
+| `PERIOD_RXDATA_RECOVERY` | `tools/reference/inav/src/main/flight/failsafe.h:29` | same |
+| `failsafeConfig_t` | `tools/reference/inav/src/main/flight/failsafe.h:32` | same field set and order |
+| `failsafeConfig_t.failsafe_throttle_low_delay` | `tools/reference/inav/src/main/flight/failsafe.h:33` | same |
+| `failsafeConfig_t.failsafe_delay` | `tools/reference/inav/src/main/flight/failsafe.h:34` | same |
+| `failsafeConfig_t.failsafe_recovery_delay` | `tools/reference/inav/src/main/flight/failsafe.h:35` | same |
+| `failsafeConfig_t.failsafe_off_delay` | `tools/reference/inav/src/main/flight/failsafe.h:36` | same |
+| `failsafeConfig_t.failsafe_procedure` | `tools/reference/inav/src/main/flight/failsafe.h:37` | same |
+| `failsafeConfig_t.failsafe_fw_roll_angle` | `tools/reference/inav/src/main/flight/failsafe.h:39` | same |
+| `failsafeConfig_t.failsafe_fw_pitch_angle` | `tools/reference/inav/src/main/flight/failsafe.h:40` | same |
+| `failsafeConfig_t.failsafe_fw_yaw_rate` | `tools/reference/inav/src/main/flight/failsafe.h:41` | same |
+| `failsafeConfig_t.failsafe_stick_motion_threshold` | `tools/reference/inav/src/main/flight/failsafe.h:42` | same |
+| `failsafeConfig_t.failsafe_min_distance` | `tools/reference/inav/src/main/flight/failsafe.h:43` | same |
+| `failsafeConfig_t.failsafe_min_distance_procedure` | `tools/reference/inav/src/main/flight/failsafe.h:44` | same |
+| `failsafeConfig_t.failsafe_mission_delay` | `tools/reference/inav/src/main/flight/failsafe.h:45` | same |
+| `failsafeConfig_t.failsafe_gps_fix_estimation_delay` | `tools/reference/inav/src/main/flight/failsafe.h:47` | same (under `USE_GPS_FIX_ESTIMATION`) |
+| `s_failsafeConfig` | `tools/reference/inav/src/main/flight/failsafe.h:51` | `rename`; `s_` static/global prefix convention over iNav `failsafeConfig` |
+| `failsafePhase_e` | `tools/reference/inav/src/main/flight/failsafe.h:53` | same names and order |
+| `FAILSAFE_IDLE` | `tools/reference/inav/src/main/flight/failsafe.h:54` | same |
+| `FAILSAFE_RX_LOSS_DETECTED` | `tools/reference/inav/src/main/flight/failsafe.h:59` | same |
+| `FAILSAFE_RX_LOSS_IDLE` | `tools/reference/inav/src/main/flight/failsafe.h:68` | same |
+| `FAILSAFE_RETURN_TO_HOME` | `tools/reference/inav/src/main/flight/failsafe.h:76` | same |
+| `FAILSAFE_LANDING` | `tools/reference/inav/src/main/flight/failsafe.h:84` | same |
+| `FAILSAFE_LANDED` | `tools/reference/inav/src/main/flight/failsafe.h:96` | same |
+| `FAILSAFE_RX_LOSS_MONITORING` | `tools/reference/inav/src/main/flight/failsafe.h:103` | same |
+| `FAILSAFE_RX_LOSS_RECOVERED` | `tools/reference/inav/src/main/flight/failsafe.h:109` | same |
+| `failsafeRxLinkState_e` | `tools/reference/inav/src/main/flight/failsafe.h:116` | same names and order |
+| `FAILSAFE_RXLINK_DOWN` | `tools/reference/inav/src/main/flight/failsafe.h:117` | same |
+| `FAILSAFE_RXLINK_UP` | `tools/reference/inav/src/main/flight/failsafe.h:118` | same |
+| `failsafeProcedure_e` | `tools/reference/inav/src/main/flight/failsafe.h:121` | same names and order |
+| `FAILSAFE_PROCEDURE_AUTO_LANDING` | `tools/reference/inav/src/main/flight/failsafe.h:122` | same |
+| `FAILSAFE_PROCEDURE_DROP_IT` | `tools/reference/inav/src/main/flight/failsafe.h:123` | same |
+| `FAILSAFE_PROCEDURE_RTH` | `tools/reference/inav/src/main/flight/failsafe.h:124` | same |
+| `FAILSAFE_PROCEDURE_NONE` | `tools/reference/inav/src/main/flight/failsafe.h:125` | same |
+| `failsafeState_t` | `tools/reference/inav/src/main/flight/failsafe.h:140` | `reshape`; `timeMs_t` fields are `uint32_t`, other fields same name/order |
+| `failsafeRcCommand_t` | `tools/reference/inav/src/main/fc/rc_controls.c:76` | `CUSTOM`; PROJECT_INTEGRATION per `failsafe-chain-design.md` §5.3/§9.4, aggregates iNav `rcCommand[]` |
+| `failsafeRcCommand_t.roll` | `tools/reference/inav/src/main/fc/rc_controls.c:76` | `CUSTOM`; same units, struct field per `failsafe-chain-design.md` §9.4 |
+| `failsafeRcCommand_t.pitch` | `tools/reference/inav/src/main/fc/rc_controls.c:76` | `CUSTOM`; same units, struct field per `failsafe-chain-design.md` §9.4 |
+| `failsafeRcCommand_t.yaw` | `tools/reference/inav/src/main/fc/rc_controls.c:76` | `CUSTOM`; same units, struct field per `failsafe-chain-design.md` §9.4 |
+| `failsafeRcCommand_t.throttleUs` | `tools/reference/inav/src/main/fc/rc_controls.c:76` | `CUSTOM`; same units, struct field per `failsafe-chain-design.md` §9.4 |
+| `failsafeInit` | `tools/reference/inav/src/main/flight/failsafe.h:164` | same |
+| `failsafeReset` | `tools/reference/inav/src/main/flight/failsafe.h:165` | same |
+| `failsafeStartMonitoring` | `tools/reference/inav/src/main/flight/failsafe.h:167` | same |
+| `failsafeUpdateState` | `tools/reference/inav/src/main/flight/failsafe.h:168` | same |
+| `failsafePhase` | `tools/reference/inav/src/main/flight/failsafe.h:170` | same |
+| `failsafeIsMonitoring` | `tools/reference/inav/src/main/flight/failsafe.h:171` | same |
+| `failsafeIsActive` | `tools/reference/inav/src/main/flight/failsafe.h:172` | same |
+| `failsafeIsReceivingRxData` | `tools/reference/inav/src/main/flight/failsafe.h:173` | same |
+| `failsafeOnRxSuspend` | `tools/reference/inav/src/main/flight/failsafe.h:174` | same |
+| `failsafeOnRxResume` | `tools/reference/inav/src/main/flight/failsafe.h:175` | same |
+| `failsafeMayRequireNavigationMode` | `tools/reference/inav/src/main/flight/failsafe.h:176` | same |
+| `failsafeApplyControlInput` | `tools/reference/inav/src/main/flight/failsafe.h:177` | `reshape`; takes `failsafeRcCommand_t *out` instead of writing iNav's global `rcCommand` (`failsafe-chain-design.md` §5.3) |
+| `failsafeRequiresAngleMode` | `tools/reference/inav/src/main/flight/failsafe.h:178` | same |
+| `failsafeShouldApplyControlInput` | `tools/reference/inav/src/main/flight/failsafe.h:179` | same |
+| `failsafeBypassNavigation` | `tools/reference/inav/src/main/flight/failsafe.h:180` | same |
+| `failsafeUpdateRcCommandValues` | `tools/reference/inav/src/main/flight/failsafe.h:181` | `reshape`; takes `const failsafeRcCommand_t *cmd` instead of reading the global (`failsafe-chain-design.md` §5.3) |
+| `failsafeOnValidDataReceived` | `tools/reference/inav/src/main/flight/failsafe.h:183` | same |
+| `failsafeOnValidDataFailed` | `tools/reference/inav/src/main/flight/failsafe.h:184` | same |
+| `failsafeArmingDisabledBySystem` | `tools/reference/inav/src/main/fc/runtime_config.h:27` | `CUSTOM`; PROJECT_INTEGRATION getter for the `ARMING_DISABLED_FAILSAFE_SYSTEM` latch (`failsafe-chain-design.md` §5.3/§6.9) |
+| `failsafeArmingDisabledByRxLink` | `tools/reference/inav/src/main/fc/runtime_config.h:38` | `CUSTOM`; PROJECT_INTEGRATION live getter for `ARMING_DISABLED_RC_LINK` (`failsafe-chain-design.md` §6.13) |
+| `checkGPSFixFailsafe` | `tools/reference/inav/src/main/flight/failsafe.c:381` | same; project also declares it in `failsafe.h` under `USE_GPS_FIX_ESTIMATION` |
 
 ## 1. Purpose
 

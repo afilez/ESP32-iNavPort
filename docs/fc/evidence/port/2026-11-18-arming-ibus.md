@@ -109,7 +109,7 @@ meaningful for an IBUS provider (`rx/rx.c:923-937`).
 
 ## Verification
 
-Host (`/tmp/sc_build_t2`): `100% tests passed, 0 tests failed out of 106`.
+Host (`build/sc_build_t2`): `100% tests passed, 0 tests failed out of 106`.
 
 New tests:
 

@@ -79,7 +79,7 @@ but it is not a build-time restriction.
 
 ### 3.2 Local iNav multi-RX extension (hot standby)
 
-`/home/felix/Downloads/inav` (branch `feature/rx-runtime-data-unified`) adds a
+`tools/reference/inav` (branch `feature/rx-runtime-data-unified`) adds a
 separate two-receiver hot-standby path:
 
 - Targets define `USE_MULTI_RX` and `MAX_RC_COUNT 2`.

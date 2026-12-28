@@ -7,7 +7,7 @@
 
 Date: 2026-11-17
 Board: ESP32-C6FH4 on `/dev/ttyACM0`, firmware `INAV/FC_C6_GY87 8.0.0 built Nov 17 2026`
-Configurator: `/home/felix/Downloads/inav-configurator` (tag `8.0.1`, commit `6f3b20f`)
+Configurator: `tools/reference/inav-configurator` (tag `8.0.1`, commit `6f3b20f`)
 
 ## Verdict
 

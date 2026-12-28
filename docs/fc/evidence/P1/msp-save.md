@@ -50,7 +50,7 @@ Reference: iNav 7.1.0-RC1 `src/main/fc/fc_msp.c` `MSP_EEPROM_WRITE` ->
 ## Commands
 
 ```
-cd /home/felix/Downloads/sensor_converter/.work/r14-msp-save
+cd .work/r14-msp-save
 cmake -S test -B test/build                              -> exit 0
 cmake --build test/build -j                              -> exit 0
 ctest --test-dir test/build --output-on-failure

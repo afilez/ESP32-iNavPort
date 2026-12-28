@@ -112,8 +112,8 @@ out; a failed frame is not recorded, so `statusLedUpdate()` retries it.
 $ gcc -std=c11 -Wall -Wextra -Werror \
     -I main/led -I hw -I test/vendor/unity/src \
     test/spec/test_status_led.c main/led/status_led.c \
-    test/vendor/unity/src/unity.c -o /tmp/test_status_led
-$ /tmp/test_status_led
+    test/vendor/unity/src/unity.c -o build/test_status_led
+$ build/test_status_led
 test/spec/test_status_led.c:243:test_init_passes_status_led_gpio_to_hal:PASS
 test/spec/test_status_led.c:244:test_init_failure_disables_writes:PASS
 test/spec/test_status_led.c:245:test_state_colour_table:PASS
@@ -145,9 +145,9 @@ $ riscv32-esp-elf-gcc -std=c11 -Wall -Wextra -Werror -c \
     -march=rv32imac_zicsr_zifencei -mabi=ilp32 \
     -I hw -I esp32c6 -I build_fc/config \
     -I $IDF_PATH/components/esp_driver_rmt/include ... \
-    esp32c6/hal_ws2812.c -o /tmp/hal_ws2812.o
-$ ls -l /tmp/hal_ws2812.o
--rw-rw-r-- 1 felix felix 4452 Oct 23 05:08 /tmp/hal_ws2812.o
+    esp32c6/hal_ws2812.c -o build/hal_ws2812.o
+$ ls -l build/hal_ws2812.o
+-rw-rw-r-- 1 user user 4452 Oct 23 05:08 build/hal_ws2812.o
 ```
 
 No `idf.py build` was run: the component is intentionally not registered yet,

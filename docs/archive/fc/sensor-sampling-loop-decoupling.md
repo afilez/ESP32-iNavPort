@@ -57,7 +57,7 @@
 
 ### 3.1 硬件事实
 
-- `SOC_I2C_FIFO_LEN = 32`（`esp-idf/components/soc/esp32c6/include/soc/soc_caps.h:248`）。14 B burst 一次装得下，事务中途不需要补数据。
+- `SOC_I2C_FIFO_LEN = 32`（`tools/reference/esp-idf/components/soc/esp32c6/include/soc/soc_caps.h:248`）。14 B burst 一次装得下，事务中途不需要补数据。
 - C6 有 GDMA，但 **I2C 不在 GDMA 外设集合内**，`i2c_master` 也没有 DMA 配置项。I2C 唯一的硬件缓冲是 32 B FIFO 加命令 RAM。
 
 ### 3.2 驱动事实
@@ -84,13 +84,13 @@
 
 | 证据 | 内容 |
 |---|---|
-| `inav-6.0/src/main/fc/config.h:33-37` | `#if defined(STM32F401xx) → TASK_GYRO_LOOPTIME 4000 //MPU6050 runs at 250Hz`；非 F401 才是 1000 |
-| `inav-6.0/src/main/fc/fc_tasks.c:433-444` | `TASK_PID` = 1000 µs；`TASK_GYRO` = `TASK_GYRO_LOOPTIME` |
-| `inav-6.0/src/main/fc/settings.yaml:219` | `looptime` 默认 1000 µs，可配 2000/3500；这是环频率旋钮 |
-| `inav-6.0/src/main/drivers/accgyro/accgyro_mpu6050.c:135,223` | `acc->readFn = mpuAccReadScratchpad`；`gyro->readFn = mpuGyroReadScratchpad` |
-| `inav-6.0/src/main/drivers/accgyro/accgyro_mpu.c:91-119` | gyro 的 readFn 每轮读 14 B 并填 scratchpad；acc 的 readFn 只从 scratchpad 取，不碰总线 |
-| `inav-6.0/src/main/flight/imu.c` / `fc_core.c:912-913` | 1 kHz PID 环内调用 `accUpdate()`，读的是 scratchpad |
-| `inav-6.0/src/main/drivers/bus_i2c_stm32f40x.c:538-544` | `i2cWaitForCompletion()` 是 `do { 状态机 } while (state != STOPPED)` 的忙等轮询；不是 DMA，也不是中断 |
+| `tools/reference/inav-7.1.0-rc1/src/main/fc/config.h:33-37` | `#if defined(STM32F401xx) → TASK_GYRO_LOOPTIME 4000 //MPU6050 runs at 250Hz`；非 F401 才是 1000 |
+| `tools/reference/inav-7.1.0-rc1/src/main/fc/fc_tasks.c:433-444` | `TASK_PID` = 1000 µs；`TASK_GYRO` = `TASK_GYRO_LOOPTIME` |
+| `tools/reference/inav-7.1.0-rc1/src/main/fc/settings.yaml:219` | `looptime` 默认 1000 µs，可配 2000/3500；这是环频率旋钮 |
+| `tools/reference/inav-7.1.0-rc1/src/main/drivers/accgyro/accgyro_mpu6050.c:135,223` | `acc->readFn = mpuAccReadScratchpad`；`gyro->readFn = mpuGyroReadScratchpad` |
+| `tools/reference/inav-7.1.0-rc1/src/main/drivers/accgyro/accgyro_mpu.c:91-119` | gyro 的 readFn 每轮读 14 B 并填 scratchpad；acc 的 readFn 只从 scratchpad 取，不碰总线 |
+| `tools/reference/inav-7.1.0-rc1/src/main/flight/imu.c` / `fc_core.c:912-913` | 1 kHz PID 环内调用 `accUpdate()`，读的是 scratchpad |
+| `tools/reference/inav-7.1.0-rc1/src/main/drivers/bus_i2c_stm32f40x.c:538-544` | `i2cWaitForCompletion()` 是 `do { 状态机 } while (state != STOPPED)` 的忙等轮询；不是 DMA，也不是中断 |
 
 F401 的实际时序账：
 

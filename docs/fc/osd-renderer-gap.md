@@ -1,7 +1,7 @@
 # OSD renderer gap — what the port actually draws
 
 Updated: 2026-11-19 (original record 2026-11-04)
-Reference: `/home/felix/Downloads/inav` (iNav 8.0.0)
+Reference: `tools/reference/inav` (iNav 8.0.0)
 Target: `FC_C6_GY87`
 
 ## 2026-12-01 update (supersedes the counts below)
@@ -112,7 +112,7 @@ def items(path, enum):
     names = re.findall(r'^\s*(OSD_[A-Z0-9_]+)\s*(?:=[^,]*)?,', body, re.M)
     return [n for n in names if n != 'OSD_ITEM_COUNT']
 a = items('main/osd/osd.h', 'osdItem_e')
-b = items('/home/felix/Downloads/inav/src/main/io/osd.h', 'osd_items_e')
+b = items('tools/reference/inav/src/main/io/osd.h', 'osd_items_e')
 print('local', len(a), 'inav8', len(b))
 print('mismatches', sum(x != y for x, y in zip(a, b)))
 PY

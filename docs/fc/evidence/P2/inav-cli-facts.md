@@ -1,6 +1,6 @@
 # iNav 7.1.0-RC1 CLI contract facts (evidence)
 
-Source tree: `/home/felix/Downloads/inav-6.0`
+Source tree: `tools/reference/inav-7.1.0-rc1`
 Files read:
 
 - `src/main/fc/cli.c` (4557 lines)

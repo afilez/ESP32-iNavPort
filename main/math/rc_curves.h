@@ -2,11 +2,11 @@
  * RC stick curves, ported from iNav 7.1.0-RC1.
  *
  * Provenance:
- *   rcLookup              inav-6.0/src/main/fc/rc_curves.c:56
- *   getAxisRcCommand      inav-6.0/src/main/fc/fc_core.c:179-196
- *   applyDeadbandRescaled inav-6.0/src/main/common/maths.c:147
- *   scaleRange            inav-6.0/src/main/common/maths.c:213
- *   scaleRangef           inav-6.0/src/main/common/maths.c:220
+ *   rcLookup              tools/reference/inav-7.1.0-rc1/src/main/fc/rc_curves.c:56
+ *   getAxisRcCommand      tools/reference/inav-7.1.0-rc1/src/main/fc/fc_core.c:179-196
+ *   applyDeadbandRescaled tools/reference/inav-7.1.0-rc1/src/main/common/maths.c:147
+ *   scaleRange            tools/reference/inav-7.1.0-rc1/src/main/common/maths.c:213
+ *   scaleRangef           tools/reference/inav-7.1.0-rc1/src/main/common/maths.c:220
  *
  * rcLookup is iNav's float/lrintf curve re-expressed in exact integer
  * arithmetic, including its round-half-to-even tie rule, so the ported code

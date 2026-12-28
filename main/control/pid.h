@@ -2,11 +2,11 @@
  * O1 - Q16.16 PID in iNav's shape.
  *
  * Provenance:
- *   pidIndex_e  inav-6.0/src/main/flight/pid.h:58-72
- *   pidTerms_t  inav-6.0/src/main/flight/pid.h:82-87   (pid8_t, uint16_t -> q16_t)
- *   pidBank_t   inav-6.0/src/main/flight/pid.h:89-91   (pidBank_t)
- *   pidState_t  inav-6.0/src/main/flight/pid.c:63-108  (pidState_t, floats -> q16_t)
- *   wire scale  inav-6.0/src/main/fc/fc_msp.c:716-727  (MSP2_PID, u8, clamped)
+ *   pidIndex_e  tools/reference/inav-7.1.0-rc1/src/main/flight/pid.h:58-72
+ *   pidTerms_t  tools/reference/inav-7.1.0-rc1/src/main/flight/pid.h:82-87   (pid8_t, uint16_t -> q16_t)
+ *   pidBank_t   tools/reference/inav-7.1.0-rc1/src/main/flight/pid.h:89-91   (pidBank_t)
+ *   pidState_t  tools/reference/inav-7.1.0-rc1/src/main/flight/pid.c:63-108  (pidState_t, floats -> q16_t)
+ *   wire scale  tools/reference/inav-7.1.0-rc1/src/main/fc/fc_msp.c:716-727  (MSP2_PID, u8, clamped)
  *
  * A pidBank_t is the configuration: one pidTerms_t per pidIndex_e item. The
  * three implemented axes (roll, pitch, yaw) fill PID_ROLL, PID_PITCH and
@@ -247,7 +247,7 @@ uint8_t pidGainToWire(q16_t gain);
 q16_t pidGainFromWire(uint8_t wire);
 
 /*
- * iNav pidRcCommandToAngle() (inav-6.0/src/main/flight/pid.c:405-409) as an
+ * iNav pidRcCommandToAngle() (tools/reference/inav-7.1.0-rc1/src/main/flight/pid.c:405-409) as an
  * integer map: stick is +-500, maxInclination is decidegrees, the result is
  * decidegrees. The single expression truncates toward zero, which is what the
  * plan fixes for maxIncl=500/stick=1 -> 1 and maxIncl=450/stick=+-1 -> 0.

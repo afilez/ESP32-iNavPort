@@ -4,7 +4,7 @@
 
 - Date: 2026-11-13
 - Status: **analysis memo; open questions closed by the target design**
-- Scope: `FC_C6_GY87` against iNav 8.0 (`/home/felix/Downloads/inav`)
+- Scope: `FC_C6_GY87` against iNav 8.0 (`tools/reference/inav`)
 - Resolution: §7 is closed by `docs/fc/failsafe-chain-design.md`
   §4.4/§4.5/§9.2/§9.7/§12. This memo remains the analysis record, not the
   target.
@@ -621,7 +621,7 @@ Local firmware:
 - `main/config/param_defaults.c:125-140` (failsafe parameter defaults),
   `:204-217` (`failsafe_throttle`).
 
-iNav 8.0 (`/home/felix/Downloads/inav/src/main/`):
+iNav 8.0 (`tools/reference/inav/src/main/`):
 
 - `flight/failsafe.h:22-29` (periods, power-on delay), `:32-49`
   (`failsafeConfig_t`), `:66-113` (phases).
@@ -644,7 +644,7 @@ iNav 8.0 (`/home/felix/Downloads/inav/src/main/`):
 - `navigation/navigation.c:4821-4887` (forced RTH/emergency landing and
   state queries).
 
-iNav Configurator 8.0.1 (`/home/felix/Downloads/inav-configurator/js/`):
+iNav Configurator 8.0.1 (`tools/reference/inav-configurator/js/`):
 
 - `periodicStatusUpdater.js:43-57` (icon conditions), `:109`
   (`MSP_ACTIVEBOXES` poll).

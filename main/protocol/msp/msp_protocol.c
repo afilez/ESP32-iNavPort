@@ -106,7 +106,7 @@ int mspEncodePacket(mspPacket_t *packet, uint8_t *buf, int bufSize) {
 
     /* Build MSPv2 native frame.  The direction byte is '>' for a reply: iNav
      * writes '>' unless the result is an error, and MSP_DIRECTION_REPLY is
-     * what a host filters on (inav-6.0/src/main/msp/msp_serial.c:304). */
+     * what a host filters on (tools/reference/inav-7.1.0-rc1/src/main/msp/msp_serial.c:304). */
     int pos = 0;
     buf[pos++] = '$';  /* magic */
     buf[pos++] = 'X';  /* v2 native */

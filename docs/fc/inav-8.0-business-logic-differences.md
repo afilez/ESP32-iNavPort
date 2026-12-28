@@ -505,11 +505,11 @@ Updated active documents:
 
 | Topic | Reference |
 |---|---|
-| Boot calibration | `inav/src/main/fc/fc_init.c:1277`, `:1284`, `:1288`; `sensors/gyro.c:384`; `sensors/barometer.c:306` |
-| Arming flags | `inav/src/main/fc/runtime_config.h:21-50`, `:68-73` |
-| Arming decision | `inav/src/main/fc/fc_core.c:201-368`, `:530-612`; `fc/rc_controls.c:213-242` |
-| Emergency arming | `inav/src/main/fc/fc_core.c:370-380`, `:471-505`, `:507-528` |
-| Calibration gates | `inav/src/main/fc/fc_core.c:145-177`, `:201-222` |
+| Boot calibration | `tools/reference/inav/src/main/fc/fc_init.c:1277`, `:1284`, `:1288`; `sensors/gyro.c:384`; `sensors/barometer.c:306` |
+| Arming flags | `tools/reference/inav/src/main/fc/runtime_config.h:21-50`, `:68-73` |
+| Arming decision | `tools/reference/inav/src/main/fc/fc_core.c:201-368`, `:530-612`; `fc/rc_controls.c:213-242` |
+| Emergency arming | `tools/reference/inav/src/main/fc/fc_core.c:370-380`, `:471-505`, `:507-528` |
+| Calibration gates | `tools/reference/inav/src/main/fc/fc_core.c:145-177`, `:201-222` |
 | Local arming | `main/rc/rc_output.c:641-667`, `:674-760`; `main/fc/runtime_config.h:64-79` |
 | Local boot | `main/fc_main.c:1792-2010` |
 | Local calibration | `main/sensors/calibration.c/.h`, `main/sensors/barometer.c`, `main/protocol/msp/msp_sensor.c` |

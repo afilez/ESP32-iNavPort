@@ -46,24 +46,24 @@ by the evidence-store rules.
 ## Builds
 
 ```bash
-. $HOME/esp/esp-idf/export.sh && idf.py build
+. tools/reference/esp-idf/export.sh && idf.py build
 ```
 
 Exit code: **0**
 
 ```text
-Generated /home/felix/Downloads/sensor_converter/build/sensor_converter.bin
+Generated build/sensor_converter.bin
 sensor_converter.bin binary size 0x37500 bytes. Smallest app partition is 0x100000 bytes. 0xc8b00 bytes (78%) free.
 ```
 
 ```bash
-. $HOME/esp/esp-idf/export.sh && idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
+. tools/reference/esp-idf/export.sh && idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
 ```
 
 Exit code: **0**
 
 ```text
-Generated /home/felix/Downloads/sensor_converter/build_fc/sensor_converter.bin
+Generated build_fc/sensor_converter.bin
 sensor_converter.bin binary size 0x37880 bytes. Smallest app partition is 0x100000 bytes. 0xc8780 bytes (78%) free.
 ```
 

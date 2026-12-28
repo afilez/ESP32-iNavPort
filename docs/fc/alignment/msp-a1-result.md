@@ -1,7 +1,7 @@
 # MSP A1 implementation-logic audit (58 commands)
 
 Shard: `docs/fc/alignment/msp-a1.txt` (58 ids).
-Reference: iNav 8.0.0 at `/home/felix/Downloads/inav`.
+Reference: iNav 8.0.0 at `tools/reference/inav`.
 Criterion: implementation logic (state owner, payload order/units, defaults and
 clamps, side effects, error behaviour, update timing), not reply-byte equality.
 

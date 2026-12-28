@@ -18,14 +18,14 @@
 
 | 路径 | 真实版本 | 依据 |
 |---|---|---|
-| `/home/felix/Downloads/inav` | **iNav 8.0.0** | `CMakeLists.txt:54` `project(INAV VERSION 8.0.0)`；分支 `feature/rx-runtime-data-unified`，HEAD 2026-04-23 |
-| `/home/felix/Downloads/inav-6.0` | **iNav 7.1.0-RC1** | `VERSION` 文件；分支 `local_7.1.0_rc1` |
+| `tools/reference/inav` | **iNav 8.0.0** | `CMakeLists.txt:54` `project(INAV VERSION 8.0.0)`；分支 `feature/rx-runtime-data-unified`，HEAD 2026-04-23 |
+| `tools/reference/inav-7.1.0-rc1` | **iNav 7.1.0-RC1** | `VERSION` 文件；分支 `local_7.1.0_rc1` |
 
-**本机没有 6.0 源码**。`AGENTS.md` 把 `inav-6.0` 当成 6.0 引用，是文档缺陷，接手的
+**本机没有 6.0 源码**。旧 `AGENTS.md` 把 7.1.0-RC1 树当成 6.0 引用，是文档缺陷，接手的
 人必须先看 `VERSION` / `CMakeLists.txt` 再引用。
 
-由于固件声明 8.0.0，**对齐基准 = `/home/felix/Downloads/inav`（8.0.0）**。
-不要降版本到 6.0，也不要再引用 `inav-6.0` 作为 8.0 的依据。
+由于固件声明 8.0.0，**对齐基准 = `tools/reference/inav`（8.0.0）**。
+不要降版本到 6.0，也不要再引用 7.1.0-RC1 树作为 8.0 的依据。
 
 ## 1. 兼容对齐的定义（唯一口径）
 
@@ -48,17 +48,17 @@
 
 | 参考 | 位置 | 可用性 |
 |---|---|---|
-| iNav 固件 **8.0.0** | `/home/felix/Downloads/inav` | **可用**，`fc_msp.c` / `msp_protocol_v2_inav.h` / `settings.yaml` 齐全 |
-| iNav 固件 7.1.0-RC1 | `/home/felix/Downloads/inav-6.0` | 可用，但**不是**对齐基准 |
+| iNav 固件 **8.0.0** | `tools/reference/inav` | **可用**，`fc_msp.c` / `msp_protocol_v2_inav.h` / `settings.yaml` 齐全 |
+| iNav 固件 7.1.0-RC1 | `tools/reference/inav-7.1.0-rc1` | 可用，但**不是**对齐基准 |
 | iNav Configurator | 本机不存在 | 不可用；页面 → 命令集仍是推断，故障时必须先用探针抓真实请求 |
 
 ## 3. 第一步动作
 
 版本声明**不改**（8.0.0 是正确的）。改为建立 8.0 基准快照：
 
-1. `python3 tools/msp_probe/msp_probe.py sweep /dev/ttyACM1 > /tmp/8.0-baseline.txt`
+1. `python3 tools/msp_probe/msp_probe.py sweep /dev/ttyACM1 > build/8.0-baseline.txt`
    —— 记录当前每条只读命令的实测长度，作为后续每次修改的对照。
-2. 用 8.0 源码逐条核对：`/home/felix/Downloads/inav/src/main/fc/fc_msp.c`。
+2. 用 8.0 源码逐条核对：`tools/reference/inav/src/main/fc/fc_msp.c`。
 3. 先修 §4 里标注“必做”的条目，顺序见 §6。
 
 ## 4. 按 8.0.0 核实后的缺陷（本机源码已读）
@@ -120,7 +120,7 @@
 ```bash
 ctest --test-dir test/build --output-on-failure      # 基线 72，勿增可执行文件
 tools/check_fixed.sh
-. /home/felix/esp/esp-idf/export.sh
+. tools/reference/esp-idf/export.sh
 idf.py -D SDKCONFIG=sdkconfig.fc_gy87 -B build_fc build
 idf.py -D SDKCONFIG=sdkconfig.4uart  -B build_4uart build
 cmake --build stm32f401/build
@@ -142,8 +142,8 @@ python3 tools/msp_probe/msp_probe.py sweep /dev/ttyACM1
 
 1. 不要按“命令名”开任务；按「配置项 × 三轴」开。
 2. 不要把参考实现已回答的问题抛给用户拍板。
-3. 不要凭目录名判断版本；先读 `VERSION` / `CMakeLists.txt`。`inav-6.0` 实为 7.1.0-RC1。
+3. 不要凭目录名判断版本；先读 `VERSION` / `CMakeLists.txt`。旧参考树实为 7.1.0-RC1。
 4. 不要用 `(b only)` 当出口；出口是三向回读。
-5. 不要为看协议去 `/tmp` 克隆或现搭脚本；用 `tools/msp_probe/`。
+5. 不要为看协议在项目外克隆或现搭脚本；用 `tools/msp_probe/`。
 6. 不要把宿主测试绿当成对端可用；客户端会读回自己写的东西。
 7. `.work/` 是旧快照，`grep` 时排除。

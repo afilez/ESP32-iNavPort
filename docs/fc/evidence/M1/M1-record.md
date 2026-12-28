@@ -47,7 +47,7 @@ Total Test time (real) =   1.95 sec
 `test_attitude_math`: 14 tests, 0 failures.
 
 ```
-$ . /home/felix/esp/esp-idf/export.sh && idf.py build
+$ . tools/reference/esp-idf/export.sh && idf.py build
 ...
 Project build complete. To flash, run:
  idf.py flash
@@ -67,7 +67,7 @@ exit 1 (no match)
 $ gcc -std=c11 -Wall -Wextra -Werror -I main/math -c main/math/attitude_math.c
 exit 0
 
-$ nm -u /tmp/attitude_math.o
+$ nm -u build/attitude_math.o
                  U q15Clamp
                  U q15Mul
 ```
@@ -131,7 +131,7 @@ build directory `build/`, not the `FC_GY87` target. The actual FC target build
 is:
 
 ```
-$ . /home/felix/esp/esp-idf/export.sh
+$ . tools/reference/esp-idf/export.sh
 $ idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
 ...
 sensor_converter.bin binary size 0x3a030 bytes. Smallest app partition is 0x100000 bytes. 0xc5fd0 bytes (77%) free.

@@ -3,7 +3,7 @@
 # Alignment audit report — implementation logic
 
 Recorded: 2026-11-04
-Reference: `/home/felix/Downloads/inav` (iNav 8.0.0)
+Reference: `tools/reference/inav` (iNav 8.0.0)
 Scope: every MSP command and CLI command present on both sides.
 
 ## Method
@@ -42,7 +42,7 @@ contradict existing notes in the tree.
 | Version | Payload |
 |---|---|
 | iNav 8.0 | 7 bytes: rule index u8 + one 6-byte rule (`src/main/fc/fc_msp.c:2243-2258`) |
-| iNav 7.1 | 7 bytes, same shape (`/home/felix/Downloads/inav-6.0/src/main/fc/fc_msp.c:2135-2149`) |
+| iNav 7.1 | 7 bytes, same shape (`tools/reference/inav-7.1.0-rc1/src/main/fc/fc_msp.c:2135-2149`) |
 | Project | N × 6 bytes, no index; the frame position is the rule index, 1..32 rules per frame |
 
 The project's own comment (`main/protocol/msp/msp_fc.c:383-396`) claims iNav

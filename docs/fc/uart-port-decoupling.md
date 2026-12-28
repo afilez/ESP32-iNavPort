@@ -51,7 +51,7 @@ new debt:
 
 ## 1. iNav local reference survey
 
-Repository: `/home/felix/Downloads/inav` (remote `afilez/inav`).
+Repository: `tools/reference/inav` (remote `afilez/inav`).
 Checked-out branch: `feature/rx-runtime-data-unified`.
 
 Relevant commits:
@@ -419,7 +419,7 @@ runtime configuration choice, not a target default.
   `PORT_FUNCTION_NONE` and is stored without a consumer.
 - **Accessory master.** `PORT_FUNCTION_IBUS_MASTER` is its own UART usage.  It
   encodes the already-reserved iNav wire bit `SERIAL_FUNCTION_UNUSED_1`,
-  `1 << 13` (`/home/felix/Downloads/inav/src/main/io/serial.h:47`, the former
+  `1 << 13` (`tools/reference/inav/src/main/io/serial.h:47`, the former
   UAV_INTERCONNECT), and is listed in `SERIAL_FUNCTION_LOCAL_PRIMARY_MASK`
   (`main/config/port_config.h`), which is the project rule that a local
   consumer must name an existing iNav bit; no bit above 27 is invented and no
@@ -438,7 +438,7 @@ runtime configuration choice, not a target default.
 
 #### Configurator limitation (verified, not modified)
 
-The Configurator function list is static: `/home/felix/Downloads/inav-configurator`
+The Configurator function list is static: `tools/reference/inav-configurator`
 tag `8.0.1`, `js/serialPortHelper.js:15` (`privateScope.rules`, the offered
 names) and `:138-168` (`privateScope.functionIDs`, the name-to-bit map).
 `functionIDs` jumps from `'IRC_TRAMP': 12` to `'OPFLOW': 14`; there is no id 13,

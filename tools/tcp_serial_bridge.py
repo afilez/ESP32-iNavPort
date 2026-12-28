@@ -13,7 +13,7 @@ dropping TCP clients.
 Usage:
     python3 tools/tcp_serial_bridge.py
     python3 tools/tcp_serial_bridge.py --listen-port 3001 \
-        --device '/dev/ttyACM*' --baud 115200 --log /tmp/msp_bridge.log
+        --device '/dev/ttyACM*' --baud 115200 --log msp_bridge.log
 """
 
 import argparse
@@ -352,9 +352,9 @@ def parse_args(argv):
                              'an unplug (default: /dev/ttyACM*)')
     parser.add_argument('--baud', type=int, default=115200,
                         help='serial baud rate (default: 115200)')
-    parser.add_argument('--log', default='/tmp/msp_bridge.log',
+    parser.add_argument('--log', default='msp_bridge.log',
                         help='append-only hex log path '
-                             '(default: /tmp/msp_bridge.log)')
+                             '(default: msp_bridge.log)')
     parser.add_argument('--verbose', action='store_true',
                         help='also print every serial/TCP frame to stdout')
     return parser.parse_args(argv)

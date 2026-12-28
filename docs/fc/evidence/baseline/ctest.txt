@@ -1,4 +1,4 @@
-Test project /home/felix/Downloads/sensor_converter/test/build
+Test project test/build
     Start 1: test_units
 1/6 Test #1: test_units .......................   Passed    0.00 sec
     Start 2: test_fixed_primitives

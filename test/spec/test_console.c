@@ -4251,7 +4251,7 @@ static void test_msp_v2_request_replies_in_v2(void)
 {
     /* A '$X<' request is answered with '$X>' even when the command id fits in
      * 8 bits: iNav replies with the request's framing version
-     * (iNav/6.0/src/main/msp/msp_serial.c:304,412-416). */
+     * (tools/reference/inav-7.1.0-rc1/src/main/msp/msp_serial.c:304,412-416). */
     static const uint8_t expected[] = {
         '$', 'X', '>', 0x00, 0x01, 0x00, 0x03, 0x00, 0x00, 0x02, 0x05, 0xA6
     };

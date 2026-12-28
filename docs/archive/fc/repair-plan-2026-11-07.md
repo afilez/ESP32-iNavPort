@@ -10,8 +10,8 @@ does not replace the component docs or the iNav references.
 ## 0. Provenance
 
 The reference is the local **iNav 8.0.0** tree at
-`/home/felix/Downloads/inav` and the **iNav Configurator 8.0.1** tree at
-`/home/felix/Downloads/inav-configurator`. Every behavioral claim below must
+`tools/reference/inav` and the **iNav Configurator 8.0.1** tree at
+`tools/reference/inav-configurator`. Every behavioral claim below must
 carry a source location before code is changed. If a source is missing, the
 item stays `UNRESOLVED`; it is not invented.
 

@@ -11,7 +11,7 @@
 - ELF 基线：`build_fc/sensor_converter.elf`（2026-11-23 02:37，689,024 B）
 - 工具链：ESP-IDF v5.5.6，RISC-V GCC 14.2.0，应用 `-O2`
 - 目标板：ESP32-C6FH4，160 MHz，4 MiB flash，441.5 KiB 可用 SRAM
-- 行为基准：iNav 8.0.0 `/home/felix/Downloads/inav`
+- 行为基准：iNav 8.0.0 `tools/reference/inav`
 
 > 行号会随其它改动漂移。**实施时以符号名为准**，行号只说明"当时的形状"。
 > 本文档不把审计中的静态调用点数量当成运行次数；运行次数由 Phase 0 的

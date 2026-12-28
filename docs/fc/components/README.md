@@ -17,7 +17,7 @@ behaviour is permitted and is the intended method. There is no clean-room rule.
 What is required is that the port stays traceable:
 
 - every public symbol and every ported behaviour cites its iNav 8.0.0
-  definition (`inav/<path>:<line>`) or is recorded as a deviation with its
+  definition (`tools/reference/inav/<path>:<line>`) or is recorded as a deviation with its
   reason and its effect on behaviour;
 - a deviation is accepted only when the iNav behaviour is wrong for this
   hardware, and the record says what changes for the caller, the tuning
@@ -34,12 +34,13 @@ spellings — needs one row in a provenance table:
 
 | Public symbol | iNav reference (path:line) | Difference |
 |---|---|---|
-| `quat_t.q0` | `inav/src/main/common/quaternion.h` | same spelling and order |
+| `quat_t.q0` | `tools/reference/inav/src/main/common/quaternion.h` | same spelling and order |
 | `mixerChannel_t` | — | `CUSTOM`; `D8`, no iNav counterpart |
 
 The `iNav reference` column is a path under
-`/home/felix/Downloads/inav/src/main/` followed by `:line` (for example
-`inav/src/main/flight/pid.h:83`). Every row cites the local iNav 8.0.0 tree; do not add a second reference tree. The row must point at the definition or the documentation of the
+`tools/reference/inav/src/main/` (the local iNav 8.0.0 symlink, see
+`AGENTS.md` §REFERENCE SOURCES) followed by `:line` (for example
+`tools/reference/inav/src/main/flight/pid.h:83`). Every row cites the local iNav 8.0.0 tree; do not add a second reference tree. The row must point at the definition or the documentation of the
 symbol, not at a call site. The `Difference` column is
 `same`, `rename`, `reshape` (with the difference named), or `CUSTOM` (with the
 `AGENTS.md` line or the `D<n>` decision that justifies it).

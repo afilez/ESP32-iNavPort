@@ -30,14 +30,14 @@ the order of construction.
 
 The component contracts follow one rule: **iNav-shaped, ported from iNav**.
 Every public symbol in a component's §3 must cite iNav 8.0.0 under
-`inav/src/main/<path>:<line>` in its `## 0. Provenance` table
+`tools/reference/inav/src/main/<path>:<line>` in its `## 0. Provenance` table
 (`docs/fc/components/README.md` §0). Aligning the public surface with iNav keeps
 a stock Configurator, `set` command or MSP client working against this
 firmware. The implementation is ported from iNav as well: both trees are
 GPL-3.0, so there is no clean-room constraint, and a re-implementation that
 does not cite the reference is the defect this rule prevents. A component
 document without that section is not ready
-for implementation. Citations to the legacy `inav-6.0/` tree are accepted only
+for implementation. Citations to the legacy `tools/reference/inav-7.1.0-rc1/` tree are accepted only
 when explicitly labelled iNav 7.1.0-RC1; that tree is not the 8.0 baseline.
 
 ---

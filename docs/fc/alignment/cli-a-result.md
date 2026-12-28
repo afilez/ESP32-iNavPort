@@ -1,7 +1,7 @@
 # CLI A implementation-logic audit (30 commands)
 
 Shard: `docs/fc/alignment/cli-a.txt` (30 ids).
-Reference: iNav 8.0.0 at `/home/felix/Downloads/inav`.
+Reference: iNav 8.0.0 at `tools/reference/inav`.
 
 Criterion: implementation logic (argument grammar, validation, state read/write,
 output field order, side effects, error behaviour, stub vs real handler), not

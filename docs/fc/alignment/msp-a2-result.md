@@ -1,8 +1,8 @@
 # MSP shard a2 — implementation logic comparison (57 commands)
 
 Recorded: 2026-11-04
-Reference: iNav 8.0.0 at `/home/felix/Downloads/inav`.
-Project: `/home/felix/Downloads/sensor_converter`.
+Reference: iNav 8.0.0 at `tools/reference/inav`.
+Project: this repository.
 
 Paths in this document:
 

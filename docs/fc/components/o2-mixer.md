@@ -7,7 +7,7 @@ Depends on: F1, L0 `setpoint.h`
 
 ## 0. Provenance
 
-References in this document are to `/home/felix/Downloads/inav/src/main/`
+References in this document are to `tools/reference/inav/src/main/`
 (iNav 8.0.0, `CMakeLists.txt` `project(INAV VERSION 8.0.0)`).
 
 | Public symbol | iNav reference (path:line) | Difference |

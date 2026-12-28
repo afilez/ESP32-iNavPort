@@ -6,7 +6,7 @@
  * provider init installs rcReadRawFn / rcFrameStatusFn / rcProcessFrameFn,
  * and serialRxInit() selects the provider with a switch.
  *
- * The local iNav fork (/home/felix/Downloads/inav, src/main/rx/rx.c:88-124,
+ * The local iNav fork (tools/reference/inav, src/main/rx/rx.c:88-124,
  * 522-660, 720-780) supplies the two-instance hot-standby policy:
  * rc_data[MAX_RC_COUNT], per-instance runtime state, rxUpdateCheck(), the
  * failsafe-channel window and a 200 ms anti-flap guard.
@@ -79,7 +79,7 @@ typedef enum {
 
 /*
  * Per-instance resolved configuration, the project subset of iNav rxConfig_t
- * (inav-6.0/src/main/rx/rx.h:111-147) plus the fork failsafe-channel fields
+ * (tools/reference/inav-7.1.0-rc1/src/main/rx/rx.h:111-147) plus the fork failsafe-channel fields
  * (local fork rx.h:142-144).  failsafeChannel is zero-based, matching the
  * fork's rcStaging[select_config->failsafe_channel] lookup.  The primary
  * instance reads failsafe_channel/failsafe_min/failsafe_max and the back-up

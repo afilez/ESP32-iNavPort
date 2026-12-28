@@ -93,7 +93,7 @@ cmake -S test -B test/build && cmake --build test/build -j
 (cd test/build && ctest --output-on-failure)
 
 # build
-source ~/esp/esp-idf/export.sh
+source tools/reference/esp-idf/export.sh
 idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_c6_gy87 build
 
 # flash app only (NVS untouched)

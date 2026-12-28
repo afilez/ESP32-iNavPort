@@ -3,7 +3,7 @@
 # Alignment audit — MSP and CLI surface
 
 Recorded: 2026-11-04
-Reference: `/home/felix/Downloads/inav` (iNav 8.0.0)
+Reference: `tools/reference/inav` (iNav 8.0.0)
 Method: scripted comparison, not hand-picked. MSP commands are matched by
 **numeric id** (the project renames `MSP_*` to `MSP_FC_*`, so name matching
 produces false positives); CLI commands are matched by the string in the

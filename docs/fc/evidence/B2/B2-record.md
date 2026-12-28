@@ -43,7 +43,7 @@ and needs no registration. `tools/sil_run.sh` stays the SIL entry point.
 ## ctest
 
 ```text
-Test project /home/felix/Downloads/sensor_converter/test/build
+Test project test/build
   Test  #1: sensor_converter_tests
   Test  #2: ibus_master_tests
   Test  #3: ibus_slave_tests

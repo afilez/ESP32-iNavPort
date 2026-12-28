@@ -4,7 +4,7 @@
 
 Status: draft for approval
 Parent: `docs/fc_development_scheme.md`
-Reference: `/home/felix/Downloads/inav` (INAV 8.0.0)
+Reference: `tools/reference/inav` (INAV 8.0.0)
 
 ## 1. Rules
 

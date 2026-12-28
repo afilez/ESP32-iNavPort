@@ -73,7 +73,7 @@ static const paramEnum_t s_portProviderEnum = {
 
 /*
  * Sensor hardware lookups, copied from iNav's settings.yaml tables
- * (inav-6.0/src/main/fc/settings.yaml:6-22) and the sensor enums they name:
+ * (tools/reference/inav-7.1.0-rc1/src/main/fc/settings.yaml:6-22) and the sensor enums they name:
  * accelerationSensor_e (sensors/acceleration.h:35-49), baroSensor_e
  * (sensors/barometer.h:24-37), magSensor_e (sensors/compass.h:29-46),
  * pitotSensor_e (sensors/pitotmeter.h:31-40) and rangefinderType_e

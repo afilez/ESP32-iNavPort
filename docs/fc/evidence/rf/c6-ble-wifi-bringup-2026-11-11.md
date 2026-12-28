@@ -7,7 +7,7 @@ Purpose: 确认 C6 的 BLE 与 WiFi 硬件通路可用。**不含**连接业务�
 
 ## 方法与构建
 
-使用 ESP-IDF v5.5.6 官方示例，复制到 `/tmp/opencode/c6_rf_test/` 构建，不修改仓库：
+使用 ESP-IDF v5.5.6 官方示例，复制到项目外临时构建目录构建，不修改仓库：
 
 | 功能 | 示例 |
 |---|---|
@@ -99,14 +99,14 @@ I (2785) scan: Total APs scanned = 8, actual AP number ap_info holds = 8
   `Packet content transfer stopped`（921600、460800、115200、`--no-stub` 均失败）。
   恢复依赖 `build_fc/` 重新构建。
 - `phy_init` 分区被 WiFi 示例写入射频校准数据；NVS 未被主动擦除。
-- 临时工程与日志：`/tmp/opencode/c6_rf_test/`（重启后消失）。
+- 临时工程与日志：项目外临时构建目录（重启后消失）。
 
 ## 复现
 
 ```sh
 . $IDF_PATH/export.sh
-cp -r $IDF_PATH/examples/bluetooth/nimble/bleprph /tmp/rf_ble
-cd /tmp/rf_ble
+cp -r $IDF_PATH/examples/bluetooth/nimble/bleprph build/rf_ble
+cd build/rf_ble
 # sdkconfig.defaults 追加：
 #   CONFIG_IDF_TARGET="esp32c6"
 #   CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

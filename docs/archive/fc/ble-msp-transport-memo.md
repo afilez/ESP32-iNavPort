@@ -117,8 +117,8 @@ typedef enum {
 
 ## 7. 参考
 
-- `inav-configurator/js/connection/connectionBle.js`
-- `inav-configurator/js/main.js`（Electron 蓝牙选择）
+- `tools/reference/inav-configurator/js/connection/connectionBle.js`
+- `tools/reference/inav-configurator/js/main.js`（Electron 蓝牙选择）
 - `main/protocol/msp/msp_protocol.h`（`mspTransport_t`、`mspPort_t`）
 - `main/protocol/msp/msp_serial.c`（`mspPortHasUart`、`mspSerialProcessOnePort`、
   `mspEnterCli`）

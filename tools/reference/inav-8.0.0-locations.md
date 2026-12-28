@@ -2,7 +2,7 @@
 
 Historical: this line map was captured from the deleted tag-`8.0.0` clone
 (commit `ec2106af46720453f46855b23e4781f07fe79a93`, 2025-01-21). The declared
-authority is `/home/felix/Downloads/inav` (HEAD
+authority is `tools/reference/inav` (HEAD
 `87c503bceda9fc6d2fdc1c7d10d43caeac06610b`, `project(INAV VERSION 8.0.0)`).
 The numbers below are a historical snapshot, not a current reference.
 

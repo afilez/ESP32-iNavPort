@@ -3,7 +3,7 @@
 # iNav 8.0 port — audit findings (2026-11-06)
 
 Read-only Oracle audit of commits `1951b03`, `628f502`, `a59b9a2`, `9207e86`,
-`4bf0810`, `91781c7` and the current tree, against `/home/felix/Downloads/inav`
+`4bf0810`, `91781c7` and the current tree, against `tools/reference/inav`
 (iNav 8.0.0). No code was changed by the audit.
 
 Status: the 12.3 "close the acceptance matrix" result (`91781c7`) is

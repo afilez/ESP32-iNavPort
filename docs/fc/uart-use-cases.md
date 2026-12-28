@@ -258,7 +258,7 @@ multiplexes those TCP sessions onto one USB-Serial/JTAG handle:
 python3 tools/tcp_serial_bridge.py \
   --device /dev/ttyACM0 --baud 115200 \
   --listen-port 3001 --bind 0.0.0.0 \
-  --log /tmp/msp_bridge.log
+  --log msp_bridge.log
 ```
 
 Those are the defaults, so `python3 tools/tcp_serial_bridge.py` is equivalent.

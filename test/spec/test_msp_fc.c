@@ -992,7 +992,7 @@ static void test_api_version(void)
 static void test_fc_variant(void)
 {
     /* iNav Configurator keys on this exact 4-byte family identifier
-     * (iNav/6.0/src/main/build/version.h:21). */
+     * (tools/reference/inav-7.1.0-rc1/src/main/build/version.h:21). */
     const uint8_t expected[] = {'I', 'N', 'A', 'V'};
 
     expectReply(2, expected, 4);
@@ -1007,7 +1007,7 @@ static void test_fc_version(void)
 
 static void test_board_info(void)
 {
-    /* iNav/7.1/src/main/fc/fc_msp.c:368 (checked out in iNav/6.0) writes
+    /* tools/reference/inav-7.1.0-rc1/src/main/fc/fc_msp.c:368 (checked out in tools/reference/inav-7.1.0-rc1) writes
      * identifier(4) + hardwareRevision(u16) + osdUsed(u8) +
      * commCapabilities(u8) + targetNameLength(u8) + targetName. Configurator
      * 8.0.1 reads those trailing fields for any firmware newer than 4.1.0,

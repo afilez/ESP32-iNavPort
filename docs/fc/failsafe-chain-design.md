@@ -4,7 +4,7 @@
 - Status: **implemented; host/build verified, bench validation in progress**
 - Scope: `FC_C6_GY87` (the target instance; the code path is shared with
   `FC_S3_GY87` and is not platform-specific)
-- Source of truth: **iNav 8.0.0** at `/home/felix/Downloads/inav`
+- Source of truth: **iNav 8.0.0** at `tools/reference/inav`
 - Analysis input: `docs/archive/fc/failsafe-chain-review.md` (the differences memo,
   including §4.8 Extra items and §6 disposition policy)
 - Downstream: a separate implementation plan is derived from this document.
@@ -1586,7 +1586,7 @@ Local firmware (line numbers as of 2026-11-13):
   `main/nav/nav.h:53-60` (`navRthPhase_t`).
 - `main/cli/console.c:2983,3895,3914` (save paths).
 
-iNav 8.0 (`/home/felix/Downloads/inav/src/main/`):
+iNav 8.0 (`tools/reference/inav/src/main/`):
 
 - `flight/failsafe.h:22-29` (periods), `:32-50` (`failsafeConfig_t`),
   `:53-114` (phases), `:116-119` (link state), `:121-126` (procedures),
@@ -1639,7 +1639,7 @@ iNav 8.0 (`/home/felix/Downloads/inav/src/main/`):
 - `io/ledstrip.c:533-534` (LED warning).
 - `telemetry/ibus_shared.c:232` (mode priority).
 
-iNav Configurator 8.0.1 (`/home/felix/Downloads/inav-configurator/js/`), for
+iNav Configurator 8.0.1 (`tools/reference/inav-configurator/js/`), for
 surface confirmation only:
 
 - `periodicStatusUpdater.js:51-57` (icon condition), `:109` (poll).

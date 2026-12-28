@@ -26,9 +26,9 @@ the reference is a search tool, not evidence.
 | U. Unit probe on the reference tree | iNav functions, direct arguments | none | pure functions, sign conventions, scaling, ranges, table contents |
 | S. SIL baseline | the whole iNav firmware | none (X-Plane optional) | state machines, timing, mode selection, failsafe phases, nav progression |
 
-The reference is the local tree `/home/felix/Downloads/inav`
-(`CMakeLists.txt`: `project(INAV VERSION 8.0.0)`, HEAD
-`87c503bceda9fc6d2fdc1c7d10d43caeac06610b`). It is the single authority:
+The reference is the local tree `tools/reference/inav` (symlink to
+`tools/reference/inav`; `CMakeLists.txt`: `project(INAV VERSION 8.0.0)`,
+HEAD `87c503bceda9fc6d2fdc1c7d10d43caeac06610b`). It is the single authority:
 probes copy that tree, never a separate tagged checkout.
 
 ## 2. Method U — unit probe on the reference
@@ -36,7 +36,7 @@ probes copy that tree, never a separate tagged checkout.
 ### 2.1 Base suite
 
 ```bash
-cp -a /home/felix/Downloads/inav /tmp/inav-probe && cd /tmp/inav-probe
+cp -aL tools/reference/inav build/inav-probe && cd build/inav-probe
 mkdir build && cd build
 cmake -DTOOLCHAIN= -DCMAKE_BUILD_TYPE=Debug ..
 make check
@@ -132,7 +132,7 @@ the assertion states the hypothesis being tested.
 iNav SITL builds the full firmware for the host:
 
 ```bash
-cp -a /home/felix/Downloads/inav /tmp/inav-sitl && cd /tmp/inav-sitl
+cp -aL tools/reference/inav build/inav-sitl && cd build/inav-sitl
 mkdir build_SITL && cd build_SITL
 cmake -DSITL=ON ..
 make -j
@@ -178,7 +178,7 @@ A comparison that changes any of these is not a comparison.
 
 ```markdown
 # <behaviour> — reference probe
-Reference: /home/felix/Downloads/inav @ 87c503b (CMakeLists 8.0.0)
+Reference: tools/reference/inav @ 87c503b (CMakeLists 8.0.0)
 Method: U | S
 Premises: ...
 Stimulus: ...

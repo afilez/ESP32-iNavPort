@@ -5,8 +5,8 @@ Supersedes: `.sisyphus/plans/candidate-output-all-targets.md` 中关于“动态
 
 基准与权威：
 
-- iNav 8.0.0：`/home/felix/Downloads/inav`（`CMakeLists.txt:54` `project(INAV VERSION 8.0.0)`）
-- iNav Configurator 8.0.1：`/home/felix/Downloads/inav-configurator`（tag `8.0.1`，commit `6f3b20f`）
+- iNav 8.0.0：`tools/reference/inav`（`CMakeLists.txt:54` `project(INAV VERSION 8.0.0)`）
+- iNav Configurator 8.0.1：`tools/reference/inav-configurator`（tag `8.0.1`，commit `6f3b20f`）
 - 项目硬件/端口事实：`docs/hardware_design.md`、`docs/esp32s3_supermini_platform.md`、`main/targets/*.h`
 - 工程规则：`docs/fc/engineering-rules.md`
 - 资源分层：`docs/fc/pin-resource-architecture.md`
@@ -47,7 +47,7 @@ Supersedes: `.sisyphus/plans/candidate-output-all-targets.md` 中关于“动态
 
 ### 1.3 iNav 基准事实（`REFERENCE_BEHAVIOR`）
 
-- `servoMixer_t.targetChannel`：`/home/felix/Downloads/inav/src/main/flight/servos.h:128-136`；`servos.c:405-428` 同目标多 rule 累加。
+- `servoMixer_t.targetChannel`：`tools/reference/inav/src/main/flight/servos.h:128-136`；`servos.c:405-428` 同目标多 rule 累加。
 - 起点/跨度与 gap 脉宽：`servos.c:152-176` 计算 min/max；`202-209` `getServoCount = 1 + max - min`；`252-274` `writeServos()` 从 min 到 max 顺序 `pwmWriteServo(servoIndex++, ...)`；gap 占位不压缩；`servos.c:452` 先 `servo[i] += servoParams(i)->middle`，`:459` 再 `constrain(servo[i], min, max)`，空 gap（`servo[i]==0`）输出 **middle**。项目 `mixer.c:336` `mixerConstrain(param->middle + scaled, min, max)` 同样使 gap 输出 middle；现有 `test_mixer.c:247,800` 固化此行为。
 - 启动分配/过滤：`pwm_mapping.c:313-364` 按 `timerHardware[]` 顺序过滤冲突后顺序取 motor/servo；`425-484` 初始化 servo；`pwm_output.c:693-700` 绑定 `timServos[idx]` 到 `servos[idx]`。这是启动期行为，不是运行时映射。
 - timer claims/使用：`pwm_mapping.c:150-175`、`260-270`；`timer.h:107-123`。
@@ -381,7 +381,7 @@ Resolver `outputCandidateResolve(input, plan)` 是纯函数（不读 TARGET/stor
 
 ### 4.6 Configurator 8.0.1 JS 契约后果
 
-依据 `/home/felix/Downloads/inav-configurator`：
+依据 `tools/reference/inav-configurator`：
 
 - `tabs/mixer.js:85-165`、`js/outputMapping.js:60-211`、`js/msp/MSPHelper.js:1431-1444`、`js/servoMixerRuleCollection.js:121-141`（`getUsedServoIndexes` 返回 min..max 全跨度，含 gap）；
 - `getOutputCount()` 只统计含 motor/servo/LED bit 的 entry；`renderOutputTable()` 用 `data[i-1]` 作为 S{i} 的 timerId/specialLabels；`getOutputTable()` 从 `getFirstOutputOffset()` 开始按 `getTimerMap()` 顺序映射；

@@ -5,9 +5,9 @@ Width rows for `MSP_ACTIVEBOXES` and `MSP2_INAV_STATUS` were rechecked against t
 Later recheck (2026-12-27): candidate output mapping (`0x210D`, `0x200A`, `0x200D`), timer output mode (`0x200E`/`0x200F`), and candidate-based `0x2010`/`0x2011` are implemented and host-tested; use `docs/fc/candidate-output-model-design.md` Rev 4 and `docs/fc/components/p1-msp-fc.md` for the current contract. Rows below preserve the 2026-11-02 capture.
 Board: ESP32-C6FH4, `/dev/ttyACM1`, `FW: INAV/FC_C6_GY87 8.0.0 built Nov  2 2026`
 Client basis: iNav Configurator **8.0.1** (`tabs/*.js`, `js/msp/MSPHelper.js`,
-tag `8.0.1`), plus the 6.1.0 bundle installed at `/opt/inav` where a check
+tag `8.0.1`), plus a locally installed 6.1.0 bundle where a check
 needed a second client generation.
-Firmware authority: **`/home/felix/Downloads/inav` (iNav 8.0.0)**, verified by
+Firmware authority: **`tools/reference/inav` (iNav 8.0.0)**, verified by
 `CMakeLists.txt:54 project(INAV VERSION 8.0.0)` and branch
 `feature/rx-runtime-data-unified`. All line references in this document use
 that tree; no legacy tree is used as the byte authority.
@@ -35,8 +35,8 @@ the battery/voltage group of the Configuration tab; servo configuration is the
 Outputs tab plus the Mixer → Servos sub-view. Those pages are covered where
 their commands live, with that noted.
 
-Bench helper: binary MSP polling used `/tmp/opencode/sweep.py` (same port settings as
-`/tmp/opencode/lib.py`: 115200, DTR/RTS low); `lib.py` only offers a text
+Bench helper: binary MSP polling used out-of-tree helper scripts `sweep.py`
+(same port settings as `lib.py`: 115200, DTR/RTS low); `lib.py` only offers a text
 `send()` and cannot parse binary frames.
 
 Bench method: every read-only command was polled with a native v2 request
@@ -480,7 +480,7 @@ Two page loads were re-run end to end after F1: the LED chain
 
 ## 19. 2026-11-02 surface alignment (r76)
 
-Base correction: the authority is `/home/felix/Downloads/inav` (8.0.0).
+Base correction: the authority is `tools/reference/inav` (8.0.0).
 Everything below was re-measured on
 `/dev/ttyACM1` after the r76 build.
 

@@ -1,16 +1,16 @@
 Executing action: size
-Running ninja in directory /home/felix/Downloads/sensor_converter/build
+Running ninja in directory build
 Executing "ninja all"...
 [1/14] Performing build step for 'lp_msp'
 ninja: no work to do.
 [2/5] Performing build step for 'bootloader'
-[1/1] cd /home/felix/Downloads/sensor_converter/build/bootloader/esp-idf/esptool_py && /home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python /home/felix/esp/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 bootloader 0x0 /home/felix/Downloads/sensor_converter/build/bootloader/bootloader.bin
+[1/1] cd build/bootloader/esp-idf/esptool_py && python tools/reference/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 bootloader 0x0 build/bootloader/bootloader.bin
 Bootloader binary size 0x37b0 bytes. 0x4850 bytes (56%) free.
-[3/3] cd /home/felix/Downloads/sensor_converter/build/esp-idf/esptool_py && /home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python /home/felix/esp/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 partition --type app /home/felix/Downloads/sensor_converter/build/partition_table/partition-table.bin /home/felix/Downloads/sensor_converter/build/sensor_converter.bin
+[3/3] cd build/esp-idf/esptool_py && python tools/reference/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 partition --type app build/partition_table/partition-table.bin build/sensor_converter.bin
 sensor_converter.bin binary size 0x37500 bytes. Smallest app partition is 0x100000 bytes. 0xc8b00 bytes (78%) free.
-Running ninja in directory /home/felix/Downloads/sensor_converter/build
+Running ninja in directory build
 Executing "ninja size"...
-[0/1] cd /home/felix/Downloads/sensor_converter/build && /usr/bin/cmake -D "IDF_SIZE_TOOL=/home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python;-m;esp_idf_size" -D MAP_FILE=/home/felix/Downloads/sensor_converter/build/sensor_converter.map -D OUTPUT_JSON= -P /home/felix/esp/esp-idf/tools/cmake/run_size_tool.cmake
+[0/1] cd build && cmake -D "IDF_SIZE_TOOL=python;-m;esp_idf_size" -D MAP_FILE=build/sensor_converter.map -D OUTPUT_JSON= -P tools/reference/esp-idf/tools/cmake/run_size_tool.cmake
                             Memory Type Usage Summary                             
 ┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┓
 ┃ Memory Type/Section ┃ Used [bytes] ┃ Used [%] ┃ Remain [bytes] ┃ Total [bytes] ┃

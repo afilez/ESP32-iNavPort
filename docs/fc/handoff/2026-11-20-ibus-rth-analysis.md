@@ -185,7 +185,7 @@ The failsafe RTH is requested through `navActivateForcedRth()`:
 
 It mirrors iNav:
 
-- `/home/felix/Downloads/inav/src/main/flight/failsafe.c:327-341`
+- `tools/reference/inav/src/main/flight/failsafe.c:327-341`
 
 It is used only after failsafe is already active, to decide whether to leave:
 
@@ -400,10 +400,10 @@ Add host tests around `ibus_slave`:
 - `main/nav/nav.c`: GNSS loss and mission RTH entries.
 - `main/fc_main.c`: pilot NAV mode selection and control-slot calls.
 - `docs/fc/fix-list.md:1038-1047`: documented distinction between iBUS/RX and failsafe trigger sources.
-- `/home/felix/Downloads/inav/src/main/rx/ibus.c`: iNav iBUS RX parser.
-- `/home/felix/Downloads/inav/src/main/telemetry/ibus.c`: iNav telemetry request/response model.
-- `/home/felix/Downloads/inav/src/main/telemetry/ibus_shared.c`: iNav response construction.
-- `/tmp/opencode/fc_dump_new.txt`: board config dump used for the values above (verify against the current board before use).
+- `tools/reference/inav/src/main/rx/ibus.c`: iNav iBUS RX parser.
+- `tools/reference/inav/src/main/telemetry/ibus.c`: iNav telemetry request/response model.
+- `tools/reference/inav/src/main/telemetry/ibus_shared.c`: iNav response construction.
+- `build/opencode/fc_dump_new.txt`: board config dump used for the values above (verify against the current board before use).
 
 Stale documentation already corrected with this fix:
 

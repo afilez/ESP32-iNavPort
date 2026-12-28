@@ -1,7 +1,7 @@
 # iNav-native sign contract — 2026-11-11
 
 Recorded: 2026-11-11
-Reference: iNav 8.0.0 at `/home/felix/Downloads/inav`
+Reference: iNav 8.0.0 at `tools/reference/inav`
 Scope: sign-contract correction in the working tree; documentation and evidence.
 
 **Status: host-tested and build-tested. The C6 image with no sensor alignment

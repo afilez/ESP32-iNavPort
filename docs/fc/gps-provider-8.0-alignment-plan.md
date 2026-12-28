@@ -2,7 +2,7 @@
 
 状态：**返工中（首轮实现的“完成”结论已撤回；台架用户确认部分通过，完整台架未完成）**
 日期：2026-11-13（修订 2）
-基线：`/home/felix/Downloads/inav`（iNav 8.0.0）
+基线：`tools/reference/inav`（iNav 8.0.0）
 上位机基准：iNav Configurator 8.0.1
 目标：实现与 iNav 8.0 行为集合一致的完整 GNSS 支持。**NMEA 与 UBX 都必须是完整实现**，
 不是二选一，也不再把差异项留作“后续”。

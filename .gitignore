@@ -36,6 +36,7 @@ __pycache__/
 # Local caches and in-tree CMake artifacts
 .cache/
 test/build/
+test/build-baseline/
 stm32f401/cmake_install.cmake
 Testing/
 
@@ -62,3 +63,10 @@ sdkconfig.*
 .sisyphus/
 .hermes-engine
 .codebase-memory/
+
+# Local symlinks to the ESP-IDF toolchain and reference repositories
+# (per-machine paths; recreate with `ln -s`, see AGENTS.md / README.md)
+tools/reference/esp-idf
+tools/reference/inav
+tools/reference/inav-configurator
+tools/reference/inav-7.1.0-rc1

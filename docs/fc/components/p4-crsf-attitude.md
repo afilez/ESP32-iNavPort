@@ -7,20 +7,20 @@ Depends on: P3, M4, N3
 
 ## 0. Provenance
 
-Reference tree: `/home/felix/Downloads/inav/src/main` (iNav 8.0.0). The line
+Reference tree: `tools/reference/inav/src/main` (iNav 8.0.0). The line
 numbers below are that working tree, matching the citation style of the other
 component documents.
 
 | Public symbol / field | iNav 8.0.0 reference | Difference |
 |---|---|---|
-| `crsfBuildAttitudeFrame` | `inav/src/main/telemetry/crsf.c:303-310` (`crsfFrameAttitude`) | iNav reads already-quantised decidegrees from `attitude.values`; this copy reads the M4 snapshot in centidegrees. The bytes on the wire are identical. |
-| 0x1E field order | `inav/src/main/telemetry/crsf.c:307-309` | Same order: **pitch, roll, yaw**, one big-endian int16 each in radians x 10000. The first payload field is pitch, not roll. |
-| `crsfAngleRadians10000` | `inav/src/main/telemetry/crsf.c:292-301` (`decidegrees2Radians10000`) | Same +/-1800 decidegree wrap and same radians x 10000 scale. Internal attitude is centidegrees while iNav keeps decidegrees; the conversion is `centideg / 10` before wrapping, so the result is identical on the wire with one extra decimal of internal resolution. |
-| `crsfBuildPositionFrame` | `inav/src/main/telemetry/crsf.c:208-220` (`crsfFrameGps`) | Same 15-byte payload and the same `(source * 36 + 50) / 100` ground-speed conversion; iNav's `gpsSol.groundSpeed` is cm/s as here. |
-| 0x02 field list | `inav/src/main/telemetry/crsf.c:199-206` (comment) and `:213-219` (serialisation) | Same order: int32 latitude E7, int32 longitude E7, uint16 groundspeed (0.1 km/h), uint16 course (0.01 deg), uint16 altitude (metres + 1000 offset), uint8 satellites. |
+| `crsfBuildAttitudeFrame` | `tools/reference/inav/src/main/telemetry/crsf.c:303-310` (`crsfFrameAttitude`) | iNav reads already-quantised decidegrees from `attitude.values`; this copy reads the M4 snapshot in centidegrees. The bytes on the wire are identical. |
+| 0x1E field order | `tools/reference/inav/src/main/telemetry/crsf.c:307-309` | Same order: **pitch, roll, yaw**, one big-endian int16 each in radians x 10000. The first payload field is pitch, not roll. |
+| `crsfAngleRadians10000` | `tools/reference/inav/src/main/telemetry/crsf.c:292-301` (`decidegrees2Radians10000`) | Same +/-1800 decidegree wrap and same radians x 10000 scale. Internal attitude is centidegrees while iNav keeps decidegrees; the conversion is `centideg / 10` before wrapping, so the result is identical on the wire with one extra decimal of internal resolution. |
+| `crsfBuildPositionFrame` | `tools/reference/inav/src/main/telemetry/crsf.c:208-220` (`crsfFrameGps`) | Same 15-byte payload and the same `(source * 36 + 50) / 100` ground-speed conversion; iNav's `gpsSol.groundSpeed` is cm/s as here. |
+| 0x02 field list | `tools/reference/inav/src/main/telemetry/crsf.c:199-206` (comment) and `:213-219` (serialisation) | Same order: int32 latitude E7, int32 longitude E7, uint16 groundspeed (0.1 km/h), uint16 course (0.01 deg), uint16 altitude (metres + 1000 offset), uint8 satellites. |
 | `crsfTelemWriteFn` | none | Local single-shot sink; iNav finalises every frame into its shared telemetry port instead. |
 | `crsfTelemInit` | none | Local install of the sink above; no iNav counterpart. |
-| `crsfTelemProcess` | `inav/src/main/telemetry/crsf.c:448-487` (`processCrsf` schedule) | iNav emits the frame types named by a rotating schedule mask; this copy alternates attitude and position every 100 ms behind one link-up gate. |
+| `crsfTelemProcess` | `tools/reference/inav/src/main/telemetry/crsf.c:448-487` (`processCrsf` schedule) | iNav emits the frame types named by a rotating schedule mask; this copy alternates attitude and position every 100 ms behind one link-up gate. |
 
 ## 1. Purpose
 

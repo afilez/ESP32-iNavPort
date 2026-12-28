@@ -22,7 +22,7 @@ Produced:
 Default target (existing `sdkconfig`: `TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM`):
 
 ```bash
-. $HOME/esp/esp-idf/export.sh
+. tools/reference/esp-idf/export.sh
 idf.py build
 ```
 
@@ -40,7 +40,7 @@ FC_GY87 target (separate build directory, default `build/` untouched):
 cp sdkconfig sdkconfig.fc_gy87
 # in sdkconfig.fc_gy87: CONFIG_TARGET_FC_GY87=y,
 # CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM commented out
-. $HOME/esp/esp-idf/export.sh
+. tools/reference/esp-idf/export.sh
 idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
 ```
 

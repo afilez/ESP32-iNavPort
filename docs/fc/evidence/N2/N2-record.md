@@ -132,7 +132,7 @@ still pass.
 FC_GY87 build:
 
 ```text
-$ source $HOME/esp/esp-idf/export.sh
+$ source tools/reference/esp-idf/export.sh
 $ idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
 [3/9] Building C object esp-idf/main/CMakeFiles/__idf_main.dir/fc_main.c.obj
 [4/9] Building C object esp-idf/main/CMakeFiles/__idf_main.dir/nav/ubx_cfg.c.obj

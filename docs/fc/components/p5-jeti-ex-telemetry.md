@@ -9,8 +9,8 @@ Implementation: `main/telemetry/jeti_telem.c/.h`
 
 ## 0. Provenance
 
-This responder ports iNav 8.0.0 `inav/src/main/telemetry/jetiexbus.c` (and the
-public names from `inav/src/main/telemetry/jetiexbus.h` where applicable).
+This responder ports iNav 8.0.0 `tools/reference/inav/src/main/telemetry/jetiexbus.c` (and the
+public names from `tools/reference/inav/src/main/telemetry/jetiexbus.h` where applicable).
 The 24-entry sensor table, label strings, units, types, decimal masks and
 encoding math are ported byte-for-byte. Shared EX Bus constants and both CRC
 helpers live in the R4 protocol module `main/protocol/jeti/jeti_exbus_protocol.c/.h`
@@ -20,34 +20,34 @@ below; `CUSTOM` rows cite the D23-D30 decision in
 
 | Public symbol | iNav reference (path:line) | Difference |
 |---|---|---|
-| `JETI_EX_SENSOR_COUNT` | `inav/src/main/telemetry/jetiexbus.c:184` (`ARRAYLEN(jetiExSensors)`) | `rename` to a public macro; value 24 (indices 0..23: 2 `EX_TYPE_DES` + 22 value items) |
-| `DECIMAL_MASK` | `inav/src/main/telemetry/jetiexbus.c:120` | same (`decimals << 5`) |
-| `EX_TYPE_6b` | `inav/src/main/telemetry/jetiexbus.c:95` | same (0, 1 wire byte) |
-| `EX_TYPE_14b` | `inav/src/main/telemetry/jetiexbus.c:96` | same (1, 2 wire bytes) |
-| `EX_TYPE_22b` | `inav/src/main/telemetry/jetiexbus.c:97` | same (4, 3 wire bytes) |
-| `EX_TYPE_DT` | `inav/src/main/telemetry/jetiexbus.c:98` | same (5, 3 wire bytes) |
-| `EX_TYPE_30b` | `inav/src/main/telemetry/jetiexbus.c:99` | same (8, 4 wire bytes) |
-| `EX_TYPE_GPS` | `inav/src/main/telemetry/jetiexbus.c:100` | same (9, 4 wire bytes; special GPS format) |
-| `EX_TYPE_DES` | `inav/src/main/telemetry/jetiexbus.c:101` | same (255, description-only; never a value item) |
-| `jetiExSensor_t` | `inav/src/main/telemetry/jetiexbus.c:113-118` (`exBusSensor_t`) | `rename`; same four fields and order (`label`, `unit`, `exDataType`, `decimals`) |
-| `jetiExSensor_t.label` | `inav/src/main/telemetry/jetiexbus.c:114` | same |
-| `jetiExSensor_t.unit` | `inav/src/main/telemetry/jetiexbus.c:115` | same |
-| `jetiExSensor_t.exDataType` | `inav/src/main/telemetry/jetiexbus.c:116` | same |
-| `jetiExSensor_t.decimals` | `inav/src/main/telemetry/jetiexbus.c:117` | same |
-| `jetiExSensors` | `inav/src/main/telemetry/jetiexbus.c:124-149` | same 24 entries, order, labels (`"INAV D1"`, `"INAV D2"`), units, types and decimal masks |
-| `jetiTelemContext_t` | `inav/src/main/telemetry/jetiexbus.c:186-189,508-509,548-550` | `CUSTOM`; D28/D30, one explicit single-instance context replaces file-scope per-field statics; one static instance in `jeti_telem.c` |
-| `jetiTelemInit` | `inav/src/main/telemetry/jetiexbus.c:235-287` (`initJetiExBusTelemetry`) | `rename`; D28/D30, the only reset/init API; rebuilds the template, enable table and description/value state, including the D26 no-value sentinel |
-| `jetiTelemProcess` | `inav/src/main/telemetry/jetiexbus.c:506-544` (`handleJetiExBusTelemetry`) | `rename`; D28/D29/D30, 500 Hz service entry; feature gate/lazy init, R4 request mailbox, non-blocking `serialTryWrite` transactional write and `serialTxIdle` completion |
-| `getSensorValue` | `inav/src/main/telemetry/jetiexbus.c:321-428` | same name; project data sources per §4 table; Trip Distance returns 0 per D26; no-source items return 0 |
-| `calcGpsDDMMmmm` | `inav/src/main/telemetry/jetiexbus.c:305-318` | same name, formula and flags (`GPS_DEGREES_DIVIDER`, `0x2000`, `0x4000`) |
-| `createExTelemetryTextMessage` | `inav/src/main/telemetry/jetiexbus.c:289-303` | same name; same message layout, CRC8 via shared `calcCRC8` |
-| `createExTelemetryValueMessage` | `inav/src/main/telemetry/jetiexbus.c:443-486` | same name and byte layout; 15-item grouping and `EXTEL_MAX_PAYLOAD` truncation preserved |
-| `createExBusMessage` | `inav/src/main/telemetry/jetiexbus.c:488-499` | same name; `SUBLEN`, `MSG_LEN` and CRC16 little-endian exactly as iNav |
-| `report_cell_voltage` | `inav/src/main/fc/settings.yaml:3251-3254` | same iNav parameter name; D27 MIRROR (default OFF, 0..1), bound to a context RAM field via `paramBind()` in `jetiTelemInit()` and read from that field per value message (no runtime `paramGet()`) |
-| `rxServiceJeti` | `inav/src/main/rx/jetiexbus.c:155-235` | `CUSTOM`; D25/D28, R4-owned 500 Hz service called before `jetiTelemProcess()`; P5 does not drive the parser |
-| `serialRxPending` | `inav/src/main/drivers/serial.h:112` (`serialRxBytesWaiting`) | `CUSTOM`; D29/design §5.4, H4 query returning currently readable bytes (0 for closed/unknown) |
-| `serialTxIdle` | `inav/src/main/drivers/serial.h:119` (`isSerialTransmitBufferEmpty`) | `CUSTOM`; D29, H4 query; HP uses non-blocking `uart_wait_tx_done(..., 0)`, LP uses ring-empty, differing from iNav software TX-ring-empty (registered safety deviation) |
-| `serialTryWrite` | `inav/src/main/drivers/serial.h:114` (`serialWriteBuf`) | `CUSTOM`; D29, existing local whole-frame non-blocking write returning full length or 0; P5 commits state only on full length |
+| `JETI_EX_SENSOR_COUNT` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:184` (`ARRAYLEN(jetiExSensors)`) | `rename` to a public macro; value 24 (indices 0..23: 2 `EX_TYPE_DES` + 22 value items) |
+| `DECIMAL_MASK` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:120` | same (`decimals << 5`) |
+| `EX_TYPE_6b` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:95` | same (0, 1 wire byte) |
+| `EX_TYPE_14b` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:96` | same (1, 2 wire bytes) |
+| `EX_TYPE_22b` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:97` | same (4, 3 wire bytes) |
+| `EX_TYPE_DT` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:98` | same (5, 3 wire bytes) |
+| `EX_TYPE_30b` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:99` | same (8, 4 wire bytes) |
+| `EX_TYPE_GPS` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:100` | same (9, 4 wire bytes; special GPS format) |
+| `EX_TYPE_DES` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:101` | same (255, description-only; never a value item) |
+| `jetiExSensor_t` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:113-118` (`exBusSensor_t`) | `rename`; same four fields and order (`label`, `unit`, `exDataType`, `decimals`) |
+| `jetiExSensor_t.label` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:114` | same |
+| `jetiExSensor_t.unit` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:115` | same |
+| `jetiExSensor_t.exDataType` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:116` | same |
+| `jetiExSensor_t.decimals` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:117` | same |
+| `jetiExSensors` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:124-149` | same 24 entries, order, labels (`"INAV D1"`, `"INAV D2"`), units, types and decimal masks |
+| `jetiTelemContext_t` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:186-189,508-509,548-550` | `CUSTOM`; D28/D30, one explicit single-instance context replaces file-scope per-field statics; one static instance in `jeti_telem.c` |
+| `jetiTelemInit` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:235-287` (`initJetiExBusTelemetry`) | `rename`; D28/D30, the only reset/init API; rebuilds the template, enable table and description/value state, including the D26 no-value sentinel |
+| `jetiTelemProcess` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:506-544` (`handleJetiExBusTelemetry`) | `rename`; D28/D29/D30, 500 Hz service entry; feature gate/lazy init, R4 request mailbox, non-blocking `serialTryWrite` transactional write and `serialTxIdle` completion |
+| `getSensorValue` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:321-428` | same name; project data sources per §4 table; Trip Distance returns 0 per D26; no-source items return 0 |
+| `calcGpsDDMMmmm` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:305-318` | same name, formula and flags (`GPS_DEGREES_DIVIDER`, `0x2000`, `0x4000`) |
+| `createExTelemetryTextMessage` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:289-303` | same name; same message layout, CRC8 via shared `calcCRC8` |
+| `createExTelemetryValueMessage` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:443-486` | same name and byte layout; 15-item grouping and `EXTEL_MAX_PAYLOAD` truncation preserved |
+| `createExBusMessage` | `tools/reference/inav/src/main/telemetry/jetiexbus.c:488-499` | same name; `SUBLEN`, `MSG_LEN` and CRC16 little-endian exactly as iNav |
+| `report_cell_voltage` | `tools/reference/inav/src/main/fc/settings.yaml:3251-3254` | same iNav parameter name; D27 MIRROR (default OFF, 0..1), bound to a context RAM field via `paramBind()` in `jetiTelemInit()` and read from that field per value message (no runtime `paramGet()`) |
+| `rxServiceJeti` | `tools/reference/inav/src/main/rx/jetiexbus.c:155-235` | `CUSTOM`; D25/D28, R4-owned 500 Hz service called before `jetiTelemProcess()`; P5 does not drive the parser |
+| `serialRxPending` | `tools/reference/inav/src/main/drivers/serial.h:112` (`serialRxBytesWaiting`) | `CUSTOM`; D29/design §5.4, H4 query returning currently readable bytes (0 for closed/unknown) |
+| `serialTxIdle` | `tools/reference/inav/src/main/drivers/serial.h:119` (`isSerialTransmitBufferEmpty`) | `CUSTOM`; D29, H4 query; HP uses non-blocking `uart_wait_tx_done(..., 0)`, LP uses ring-empty, differing from iNav software TX-ring-empty (registered safety deviation) |
+| `serialTryWrite` | `tools/reference/inav/src/main/drivers/serial.h:114` (`serialWriteBuf`) | `CUSTOM`; D29, existing local whole-frame non-blocking write returning full length or 0; P5 commits state only on full length |
 
 ## 1. Purpose
 
@@ -220,7 +220,7 @@ there is no second reset API (D28) and no dynamic allocation.
 | Value int22 effective range | int32 to wire | -2097151 | 2097151 | raw | iNav `EX_TYPE_22b` comment range; encoder writes low 3 bytes with last-byte mask `(value & 0x9F) | decimals` |
 
 Sensor table (exact iNav table; unit/type/decimals copied from
-`inav/src/main/telemetry/jetiexbus.c:124-149`):
+`tools/reference/inav/src/main/telemetry/jetiexbus.c:124-149`):
 
 | Idx | Label | Unit | Type | Decimals | Project value unit / range |
 |---|---|---|---|---|---|

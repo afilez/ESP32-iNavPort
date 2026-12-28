@@ -65,7 +65,7 @@ static q15_t s_accelScale[3];
  *
  * The rotation is built once from the three parameters and applied as
  * v' = R^T v, exactly like iNav's rotationMatrixRotateVector() on the matrix
- * produced by rotationMatrixFromAngles() (inav-6.0 common/maths.c:226-252,
+ * produced by rotationMatrixFromAngles() (tools/reference/inav-7.1.0-rc1/src/main/common/maths.c:226-252,
  * sensors/boardalignment.c:99-108).  R is the ZYX euler matrix, so
  * align_board_roll = 900 maps (x, y, z) to (x, z, -y): a board physically
  * rolled +90 degrees against the airframe reports the same vector as a level

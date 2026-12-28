@@ -370,7 +370,7 @@ existing checkpoint ids unchanged.
 | D4 | `rc_output.c` evolved into the single output layer | one ARM/failsafe state machine | yes |
 | D15 | FC MANUAL is RC -> axes -> mixer; `NULL` passthrough remains available | one physical layout, no servo jump | yes |
 | D16 | One segment per subagent session, 10k input budget | prevents truncated contracts and cross-session drift | yes |
-| D17 | Provenance rule is binding: every public symbol cites `inav/<path>:<line>` from the local iNav 8.0.0 tree | iNav-shaped, ported from iNav; prevents invented names and invented behaviour such as `arm_channel` | yes |
+| D17 | Provenance rule is binding: every public symbol cites `tools/reference/inav/<path>:<line>` from the local iNav 8.0.0 tree | iNav-shaped, ported from iNav; prevents invented names and invented behaviour such as `arm_channel` | yes |
 | D5 | IBUS master not bound on `FC_C6_GY87` | iNav has no IBUS master; UART1 is GNSS | yes |
 | D6 | `FC_C6_GY87` is the only target | single production build | yes |
 | D7 | LP program not extended | 8 KB reserve full | yes |

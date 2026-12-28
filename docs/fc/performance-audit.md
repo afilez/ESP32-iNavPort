@@ -3,7 +3,7 @@
 Status: audit only. No source or configuration changes are made by this document.
 Date: 2026-11-27.
 Scope: `FC_C6_GY87` application code, platform HAL, scheduler, and current ELF.
-Authority: iNav 8.0.0 (`/home/felix/Downloads/inav`) for placement and hot-path
+Authority: iNav 8.0.0 (`tools/reference/inav`) for placement and hot-path
 selection; the ELF and source in this tree for the measurements below.
 
 This document records the current performance debt as evidence, not as a

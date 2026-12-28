@@ -319,9 +319,9 @@ The following are explicitly rejected:
   `main/config/pin_plan.c`.
 - Platform UART: `main/uart/uart_manager.c`, `main/uart/serial_port.c`,
   `main/uart/serial_port.h`.
-- iNav mode model: `iNav/src/main/drivers/serial.h` (`MODE_TX`, `MODE_RX`,
-  `MODE_RXTX`, `SERIAL_BIDIR`), `iNav/src/main/rx/ibus.c`,
-  `iNav/src/main/io/servo_sbus.c`.
+- iNav mode model: `tools/reference/inav/src/main/drivers/serial.h` (`MODE_TX`, `MODE_RX`,
+  `MODE_RXTX`, `SERIAL_BIDIR`), `tools/reference/inav/src/main/rx/ibus.c`,
+  `tools/reference/inav/src/main/io/servo_sbus.c`.
 - ESP-IDF: `components/hal/include/hal/uart_types.h`
   (`UART_MODE_RS485_HALF_DUPLEX`), `components/esp_driver_uart/src/uart.c`
   (LP UART accepts only normal mode), and the LP UART documentation.

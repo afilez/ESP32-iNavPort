@@ -1,7 +1,7 @@
 /*
  * iNav-compatible LED strip configuration.
  *
- * Mirrors PG_LED_STRIP_CONFIG (inav-6.0/src/main/io/ledstrip.h:135-157,
+ * Mirrors PG_LED_STRIP_CONFIG (tools/reference/inav-7.1.0-rc1/src/main/io/ledstrip.h:135-157,
  * PG id 27, version 1) in RAM: 128 ledConfig_t records, 16 HSV colours,
  * six mode-colour rows, nine special-colour indexes and the visual-beeper
  * flag.  The flag and the project strip length live in the C1 parameter
@@ -17,7 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* inav-6.0/src/main/io/ledstrip.h:24-30, 35-40. */
+/* tools/reference/inav-7.1.0-rc1/src/main/io/ledstrip.h:24-30, 35-40. */
 #define LED_CONFIG_MAX_STRIP_LENGTH    128u
 #define LED_CONFIG_COLOR_COUNT          16u
 #define LED_CONFIG_MODE_COUNT            6u

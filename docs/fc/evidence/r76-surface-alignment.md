@@ -2,7 +2,7 @@
 
 Date: 2026-11-02
 Board: ESP32-C6FH4, `/dev/ttyACM1`, `FW: INAV/FC_GY87 8.0.0`
-Reference: `/home/felix/Downloads/inav` (iNav 8.0.0)
+Reference: `tools/reference/inav` (iNav 8.0.0)
 
 ## Build and host gates
 

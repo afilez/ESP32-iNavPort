@@ -162,7 +162,7 @@ Commands in V1:
 |---|---|
 | `MSP_API_VERSION` | protocol version, API major/minor |
 | `MSP_FC_VARIANT` | four-character variant string |
-| `MSP_ATTITUDE` | roll and pitch in 0.1 deg, yaw in whole degrees (`DECIDEGREES_TO_DEGREES`, `inav-6.0/src/main/fc/fc_msp.c:612-616`) |
+| `MSP_ATTITUDE` | roll and pitch in 0.1 deg, yaw in whole degrees (`DECIDEGREES_TO_DEGREES`, `tools/reference/inav-7.1.0-rc1/src/main/fc/fc_msp.c:612-616`) |
 | `MSP_RAW_IMU` | accel, gyro, mag raw values from the last sample |
 | `MSP_STATUS` | cycle time, sensor mask, flight mode flags |
 
@@ -222,7 +222,7 @@ blocking lock. Diagnostics use counters read by the housekeeping task.
 | 1 | Mahony `kp` / `ki` defaults for a 500 Hz loop | V1.3 | kp = 0.5, ki = 0.02, tuned in SIL |
 | 2 | Accelerometer LPF cut-off | V1.3 | 20 Hz, first-order |
 | 3 | Yaw reference at boot | V1.4 | yaw = 0 at first valid sample |
-| 4 | Configurator variant string | V1.5 | `INAV` on `MSP_FC_VARIANT` (`inav-6.0/src/main/msp/msp_protocol.h:70`); the console banner and `version` command use `INAV` too |
+| 4 | Configurator variant string | V1.5 | `INAV` on `MSP_FC_VARIANT` (`tools/reference/inav-7.1.0-rc1/src/main/msp/msp_protocol.h:70`); the console banner and `version` command use `INAV` too |
 
 ---
 

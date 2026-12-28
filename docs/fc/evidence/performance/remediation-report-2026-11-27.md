@@ -134,7 +134,7 @@ build-flag change, and the structural target is already met.
 - Soft-float/division proofs: `nm -u` on the changed objects and `objdump`
   call-site counts; see the phase notes and raw captures.
 - Frozen pre-change image: `build_fc` originally `3c185f41…`; a copy is at
-  `/tmp/phase0.bin` was the Phase 0 image; the true pre-change image can be
+  `build/phase0.bin` was the Phase 0 image; the true pre-change image can be
   rebuilt from the source state or restored from the frozen baseline record.
 - Config: replay `device-config-20261127.cfg` if a full erase is ever done.
 

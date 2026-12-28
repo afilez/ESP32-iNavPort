@@ -107,7 +107,7 @@ airframe. See `docs/fc/sign-direction-audit.md` §0.3 and §11.3.
 Internal attitude values are `int32` centidegrees. `MSP_ATTITUDE` sends roll
 and pitch in 0.1 deg (centidegrees divided by 10) and yaw in whole degrees,
 matching `DECIDEGREES_TO_DEGREES(attitude.values.yaw)` in
-`inav/src/main/fc/fc_msp.c:627-631`: centidegree yaw is divided by 100 and
+`tools/reference/inav/src/main/fc/fc_msp.c:627-631`: centidegree yaw is divided by 100 and
 truncated, so 35999 cdeg becomes 359. The snapshot pitch is already iNav
 nose-down, so no further pitch conversion is applied on the wire.
 

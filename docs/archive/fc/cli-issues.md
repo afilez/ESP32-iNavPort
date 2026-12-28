@@ -6,7 +6,7 @@ Recorded: 2026-10-29
 Target: `FC_C6_GY87`
 Cause category: **自作聪明** — 未逐字对照 iNav 源码就自行设计输出/校验。
 
-These are deviations from iNav 7.1.0-RC1 (`/home/felix/Downloads/inav-6.0`) found while
+These are deviations from iNav 7.1.0-RC1 (`tools/reference/inav-7.1.0-rc1`) found while
 answering "does this CLI match iNav?". They are recorded, not fixed.
 
 ## 三类偏离，不能混为一谈
@@ -235,6 +235,6 @@ fabricated midpoint.
 ## Rule going forward
 
 Before adding or changing any CLI command, read the corresponding function in
-`inav-6.0/src/main/fc/cli.c` and copy the exact format string, field order,
+`tools/reference/inav-7.1.0-rc1/src/main/fc/cli.c` and copy the exact format string, field order,
 validation range and line count. Do not "improve" the output with extra
 columns, suffixes, summaries or friendlier wording.

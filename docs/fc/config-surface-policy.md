@@ -28,7 +28,7 @@
 > iNav 没有时，只能登记为扩展，且扩展必须自证（capability 可查询），
 > 不得伪装成 iNav 的字段。
 
-**权威源码树**：`/home/felix/Downloads/inav`（iNav 8.0.0）。所有配置面判断只使用该树。
+**权威源码树**：`tools/reference/inav`（iNav 8.0.0）。所有配置面判断只使用该树。
 
 **为什么不用"名字比对"作为判据**：iNav 一个概念有三个暴露面（`settings.yaml` / CLI 命令 / MSP 字段），名字互不相同。实测把本树 209 个参数名去 iNav 查，78% 查不到，其中绝大多数是同语义不同名。名字查不到既不等于发明，也不等于正确——`mix_0_src` 就是反例：名字不像发明，实际是 Betaflight 的命名习惯。
 
@@ -264,5 +264,5 @@ test_control     undefined reference to logicConditionGetValue
 | Q3 | 字面量回包的边界 | 版本号/UID 这类真常量是否免检 |
 | Q4 | capability 的载体 | (a) 新增 MSP 查询命令；(b) 复用现有命令的"数量"字段；(c) 仅内部 API |
 | Q5 | 闸门强制性 | 仅文档约定，还是纳入 CI 硬失败 |
-| Q6 | fork（`/home/felix/Downloads/inav`）的定位 | 完全排除，还是允许作为"本地改动"参考 |
+| Q6 | fork（`tools/reference/inav`）的定位 | 完全排除，还是允许作为"本地改动"参考 |
 | Q7 | 本规范与 `docs/archive/fc/inav-provenance-audit.md` 的关系 | 合并、还是分工（审计=存量，本规范=增量） |

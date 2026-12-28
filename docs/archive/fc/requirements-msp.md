@@ -5,7 +5,7 @@
 Status: **需求收集，未实现**
 Recorded: 2026-10-29
 Target: `FC_C6_GY87`
-Reference: `/home/felix/Downloads/inav/src/main/msp/msp_protocol.h`,
+Reference: `tools/reference/inav/src/main/msp/msp_protocol.h`,
 `src/main/fc/fc_msp.c` (iNav 8.0.0)
 
 ## 目标

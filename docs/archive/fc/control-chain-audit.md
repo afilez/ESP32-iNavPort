@@ -4,7 +4,7 @@
 
 Status: audit result, 2026-11-13. No code changes in this pass.
 Scope: the fixed-wing control path used by `FC_C6_GY87` / `FC_S3_GY87`.
-Authority: iNav 8.0.0 (`/home/felix/Downloads/inav`) plus the project tree.
+Authority: iNav 8.0.0 (`tools/reference/inav`) plus the project tree.
 
 The audit follows the data, not the module names:
 

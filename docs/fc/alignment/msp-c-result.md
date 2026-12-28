@@ -2,7 +2,7 @@
 
 Recorded: 2026-11-04
 Shard: `docs/fc/alignment/msp-c.txt` (11 commands, ids 0x1001..0x100B)
-Reference: `/home/felix/Downloads/inav` — iNav 8.0.0 (`CMakeLists.txt:54`)
+Reference: `tools/reference/inav` — iNav 8.0.0 (`CMakeLists.txt:54`)
 Criterion: implementation logic (state owner, payload order/units, defaults and
 clamps, side effects, error behaviour, update timing). Reply-byte equality is
 not used as evidence; sizes appear only where a different data model produces
@@ -40,7 +40,7 @@ Project side of every row is the current `main/protocol/msp/msp_fc.c` table
 
 - No iNav runtime, SITL or Configurator session was used; all iNav statements are
   read from source and from the generated settings table of the archived
-  FYF401_GY87 build under `/home/felix/Downloads/inav/build/`.
+  FYF401_GY87 build under `tools/reference/inav/build/`.
 - The iNav `VAR_*` type of a setting is taken from that generated table, not
   from `settings.yaml` alone (the generator `src/utils/settings.rb` runs at
   build time).

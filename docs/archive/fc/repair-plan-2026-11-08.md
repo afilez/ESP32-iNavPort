@@ -18,7 +18,7 @@ file-disjoint and can run in parallel. RTH quality is evidence-first: do not
 change navigation gains until the NAV setpoint and estimator are captured.
 
 **Tech stack:** C11, ESP-IDF, host Unity/CTest, iNav 8.0 local reference
-(`/home/felix/Downloads/inav`), Configurator 8.0.1.
+(`tools/reference/inav`), Configurator 8.0.1.
 
 ## Global Constraints
 

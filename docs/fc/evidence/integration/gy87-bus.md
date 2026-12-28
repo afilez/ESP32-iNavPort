@@ -4,7 +4,7 @@ Board: ESP32-C6, `TARGET FC_GY87`, I2C0 on SDA GPIO20 / SCL GPIO19, 400 kHz.
 Firmware: `INAV/FC_GY87 0.1.0 built Oct 23 2026`.
 
 Identity note: the identity was later corrected to `INAV`
-(`inav-6.0/src/main/build/version.h:21`); the string above shows the current
+(`tools/reference/inav-7.1.0-rc1/src/main/build/version.h:21`); the string above shows the current
 value.
 
 All captures below are literal serial output. The device sends CRLF line

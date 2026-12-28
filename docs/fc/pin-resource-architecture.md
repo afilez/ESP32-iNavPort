@@ -168,7 +168,7 @@ runtime owner record.
 `TARGET_IO_PORTA..K` are bitmasks of pins that the board actually exposes.
 `io_def_generated.h` turns them into `DEFIO_PORT_x_USED_MASK` and
 `DEFIO_PORT_x_USED_COUNT`; a pin not present in the mask cannot be tagged.
-See `/home/felix/Downloads/inav/src/main/drivers/io_def_generated.h:9-40`.
+See `tools/reference/inav/src/main/drivers/io_def_generated.h:9-40`.
 
 ### 3.2 `IO_TAG` — compile-time availability
 
@@ -178,7 +178,7 @@ See `/home/felix/Downloads/inav/src/main/drivers/io_def_generated.h:9-40`.
 #define IO_TAG(pinid) DEFIO_TAG(pinid)
 ```
 
-`/home/felix/Downloads/inav/src/main/drivers/io.h:24-30`. `IO_TAG` is a
+`tools/reference/inav/src/main/drivers/io.h:24-30`. `IO_TAG` is a
 capability assertion: if the pad is absent, the build fails. It does not claim
 the pin.
 
@@ -202,7 +202,7 @@ void IORelease(IO_t io)
 }
 ```
 
-`/home/felix/Downloads/inav/src/main/drivers/io.c:260-278`. `IOInit` is the
+`tools/reference/inav/src/main/drivers/io.c:260-278`. `IOInit` is the
 allocation act; `IORelease` returns the pin to the free pool. The tag alone
 does not allocate.
 
@@ -211,7 +211,7 @@ does not allocate.
 `serial_uart_stm32f7xx.c` stores `ioTag_t rx` and `ioTag_t tx` in the device
 record and fills them from `IO_TAG(UART1_RX_PIN)` / `IO_TAG(UART1_TX_PIN)`:
 
-`/home/felix/Downloads/inav/src/main/drivers/serial_uart_stm32f7xx.c:38-55`.
+`tools/reference/inav/src/main/drivers/serial_uart_stm32f7xx.c:38-55`.
 
 The tag says the pad exists and is routable; opening the UART is what claims
 it. This project mirrors that split with `TARGET_LP_UART_TX` (tag/capability)

@@ -51,7 +51,7 @@ Command: `tools/target.sh test`
 Exit: `0`.
 
 ```text
-Test project /home/felix/Downloads/sensor_converter/test/build
+Test project test/build
 100% tests passed, 0 tests failed out of 127
 Total Test time (real) =  12.32 sec
 ```

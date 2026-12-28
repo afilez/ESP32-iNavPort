@@ -1,13 +1,13 @@
 /*
  * MSPv2 native framing tests, end to end through mspProcessByte().
  *
- * Wire format (iNav/6.0/src/main/msp/msp_serial.c:145-215):
+ * Wire format (tools/reference/inav-7.1.0-rc1/src/main/msp/msp_serial.c:145-215):
  *   '$' 'X' '<' flags cmd_lo cmd_hi size_lo size_hi payload... crc8
  * where crc8 is CRC8-DVB-S2 over flags+cmd+size+payload and the direction
  * byte ('<' request, '>' reply) is not covered by the CRC.
  *
  * The encoder side follows mspSerialEncode() in the same file
- * (iNav/6.0/src/main/msp/msp_serial.c:300-380): a reply always carries '>'.
+ * (tools/reference/inav-7.1.0-rc1/src/main/msp/msp_serial.c:300-380): a reply always carries '>'.
  */
 
 #include "unity.h"
@@ -138,7 +138,7 @@ void test_v2_four_byte_payload_is_copied_verbatim(void)
 
 /* A wrong CRC must be dropped, must not report a frame, and must not stop the
  * following valid frame from being accepted.
- * (iNav/6.0/src/main/msp/msp_serial.c:245-255 returns to MSP_IDLE on bad CRC.) */
+ * (tools/reference/inav-7.1.0-rc1/src/main/msp/msp_serial.c:245-255 returns to MSP_IDLE on bad CRC.) */
 void test_v2_bad_crc_is_dropped_and_next_frame_accepted(void)
 {
     const uint8_t payload[1] = {5};
@@ -173,7 +173,7 @@ void test_v2_bad_crc_does_not_swallow_next_start_byte(void)
 }
 
 /* Size field larger than the RX buffer must be rejected before any payload
- * byte is written (iNav/6.0/src/main/msp/msp_serial.c:197-206). */
+ * byte is written (tools/reference/inav-7.1.0-rc1/src/main/msp/msp_serial.c:197-206). */
 void test_v2_oversized_payload_is_rejected(void)
 {
     uint8_t header[5] = {
@@ -214,7 +214,7 @@ void test_v1_frame_still_completes(void)
 }
 
 /* Replies travel from the controller to the host, so the direction byte is '>'
- * (iNav/6.0/src/main/msp/msp_serial.c:304, MSP_DIRECTION_REPLY). */
+ * (tools/reference/inav-7.1.0-rc1/src/main/msp/msp_serial.c:304, MSP_DIRECTION_REPLY). */
 void test_encode_reply_uses_reply_direction(void)
 {
     const uint8_t payload[3] = {0x10, 0x20, 0x30};

@@ -60,7 +60,7 @@ load_idf() {
     if command -v idf.py > /dev/null 2>&1; then
         return 0
     fi
-    local candidate=${IDF_PATH:-$HOME/esp/esp-idf}
+    local candidate=${IDF_PATH:-$ROOT/tools/reference/esp-idf}
     if [ ! -f "$candidate/export.sh" ]; then
         echo "idf.py not found and no ESP-IDF at $candidate" >&2
         return 1

@@ -122,7 +122,7 @@ Strict host compile of the new module:
 ```
 $ gcc -std=c11 -Wall -Wextra -Werror -I main -I main/math -I main/attitude \
       -I main/sensors -I main/config -I hw -I third_party/libfixmath \
-      -c main/attitude/attitude.c -o /tmp/opencode/attitude_strict.o
+      -c main/attitude/attitude.c -o build/opencode/attitude_strict.o
 STRICT_OK
 ```
 
@@ -136,7 +136,7 @@ $ idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
 [6/8] Linking CXX executable sensor_converter.elf
 [7/8] Generating binary image from built executable
 Successfully created esp32c6 image.
-Generated /home/felix/Downloads/sensor_converter/build_fc/sensor_converter.bin
+Generated build_fc/sensor_converter.bin
 [8/8] ... check_sizes.py ...
 sensor_converter.bin binary size 0x38fe0 bytes. Smallest app partition is 0x100000 bytes. 0xc7020 bytes (78%) free.
 

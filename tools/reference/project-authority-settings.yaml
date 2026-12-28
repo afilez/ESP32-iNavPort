@@ -1,5 +1,5 @@
 # Project authority settings.yaml (vendored copy for offline index checks)
-# Source: /home/felix/Downloads/inav/src/main/fc/settings.yaml
+# Source: tools/reference/inav/src/main/fc/settings.yaml
 # Source commit: 87c503bceda9fc6d2fdc1c7d10d43caeac06610b (2026-04-23)
 # The source CMakeLists declares project(INAV VERSION 8.0.0). This file is a
 # historical snapshot used as a setting-name reference by the offline index

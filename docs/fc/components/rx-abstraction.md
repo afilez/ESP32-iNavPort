@@ -186,7 +186,7 @@ that to another target. This change does not edit `main/target_config.h`.
 
 ### 4.3 Two-instance hot standby (r73)
 
-Mirrors the local iNav fork (`/home/felix/Downloads/inav`
+Mirrors the local iNav fork (`tools/reference/inav`
 `src/main/rx/rx.c:88-124`, `522-660`, `720-780`) with one deliberate change:
 the instance-to-UART binding is explicit.
 

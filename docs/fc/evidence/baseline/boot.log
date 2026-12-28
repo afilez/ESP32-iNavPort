@@ -1,14 +1,14 @@
 Executing action: flash
-Running ninja in directory /home/felix/Downloads/sensor_converter/build
+Running ninja in directory build
 Executing "ninja flash"...
 [1/15] Performing build step for 'lp_msp'
 ninja: no work to do.
-[2/6] cd /home/felix/Downloads/sensor_converter/build/esp-idf/esptool_py && /home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python /home/felix/esp/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 partition --type app /home/felix/Downloads/sensor_converter/build/partition_table/partition-table.bin /home/felix/Downloads/sensor_converter/build/sensor_converter.bin
+[2/6] cd build/esp-idf/esptool_py && python tools/reference/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 partition --type app build/partition_table/partition-table.bin build/sensor_converter.bin
 sensor_converter.bin binary size 0x37500 bytes. Smallest app partition is 0x100000 bytes. 0xc8b00 bytes (78%) free.
 [3/6] Performing build step for 'bootloader'
-[1/1] cd /home/felix/Downloads/sensor_converter/build/bootloader/esp-idf/esptool_py && /home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python /home/felix/esp/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 bootloader 0x0 /home/felix/Downloads/sensor_converter/build/bootloader/bootloader.bin
+[1/1] cd build/bootloader/esp-idf/esptool_py && python tools/reference/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 bootloader 0x0 build/bootloader/bootloader.bin
 Bootloader binary size 0x37b0 bytes. 0x4850 bytes (56%) free.
-[3/4] cd /home/felix/esp/esp-idf/components/esptool_py && /usr/bin/cmake -D IDF_PATH=/home/felix/esp/esp-idf -D "SERIAL_TOOL=/home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python;;/home/felix/esp/esp-idf/components/esptool_py/esptool/esptool.py;--chip;esp32c6" -D "SERIAL_TOOL_ARGS=--before=default_reset;--after=hard_reset;write_flash;@flash_args" -D WORKING_DIRECTORY=/home/felix/Downloads/sensor_converter/build -P /home/felix/esp/esp-idf/components/esptool_py/run_serial_tool.cmake
+[3/4] cd tools/reference/esp-idf/components/esptool_py && cmake -D IDF_PATH=tools/reference/esp-idf -D "SERIAL_TOOL=python;;tools/reference/esp-idf/components/esptool_py/esptool/esptool.py;--chip;esp32c6" -D "SERIAL_TOOL_ARGS=--before=default_reset;--after=hard_reset;write_flash;@flash_args" -D WORKING_DIRECTORY=build -P tools/reference/esp-idf/components/esptool_py/run_serial_tool.cmake
 esptool.py --chip esp32c6 -p /dev/ttyACM0 -b 460800 --before=default_reset --after=hard_reset write_flash --flash_mode dio --flash_freq 80m --flash_size 2MB 0x0 bootloader/bootloader.bin 0x10000 sensor_converter.bin 0x8000 partition_table/partition-table.bin
 esptool.py v4.12.0
 Serial port /dev/ttyACM0
@@ -55,22 +55,22 @@ Hard resetting via RTS pin...
 --- Standard input is not a TTY, running in non-interactive mode. Reading commands from stdin: reset, flash, flash-all, app-flash, output, log, timestamps, bootloader, send <text>, sleep <seconds>, expect [--timeout <seconds>] <regex>, exit | Quit: 'exit' command, EOF or Ctrl+C
 --- No commands on standard input, watching serial output only...
 Executing action: monitor
-Running idf_monitor in directory /home/felix/Downloads/sensor_converter
-Executing "/home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python /home/felix/esp/esp-idf/tools/idf_monitor.py -p /dev/ttyACM0 -b 115200 --toolchain-prefix riscv32-esp-elf- --target esp32c6 --revision 0 --decode-panic backtrace /home/felix/Downloads/sensor_converter/build/sensor_converter.elf /home/felix/Downloads/sensor_converter/build/bootloader/bootloader.elf /home/felix/Downloads/sensor_converter/build/esp-idf/main/lp_msp/lp_msp.elf -m '/home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python' '/home/felix/esp/esp-idf/tools/idf.py' '-p' '/dev/ttyACM0'"...
+Running idf_monitor in directory .
+Executing "python tools/reference/esp-idf/tools/idf_monitor.py -p /dev/ttyACM0 -b 115200 --toolchain-prefix riscv32-esp-elf- --target esp32c6 --revision 0 --decode-panic backtrace build/sensor_converter.elf build/bootloader/bootloader.elf build/esp-idf/main/lp_msp/lp_msp.elf -m 'python' 'tools/reference/esp-idf/tools/idf.py' '-p' '/dev/ttyACM0'"...
 ESP-ROM:esp32c6-20220919
 Build:Sep 19 2022
 rst:0x15 (USB_UART_HPSYS),boot:0x68 (SPI_FAST_FLASH_BOOT)
 Saved PC:0x40802f2e
---- 0x40802f2e: rv_utils_wait_for_intr at /home/felix/esp/esp-idf/components/riscv/include/riscv/rv_utils.h:79(inlined by) esp_cpu_wait_for_intr at /home/felix/esp/esp-idf/components/esp_hw_support/cpu.c:62
+--- 0x40802f2e: rv_utils_wait_for_intr at tools/reference/esp-idf/components/riscv/include/riscv/rv_utils.h:79(inlined by) esp_cpu_wait_for_intr at tools/reference/esp-idf/components/esp_hw_support/cpu.c:62
 SPIWP:0xee
 mode:DIO, clock div:2
 load:0x40875730,len:0x534
 load:0x4086b910,len:0xa3c
---- 0x4086b910: call_start_cpu0 at /home/felix/esp/esp-idf/components/bootloader/subproject/main/bootloader_start.c:27
+--- 0x4086b910: call_start_cpu0 at tools/reference/esp-idf/components/bootloader/subproject/main/bootloader_start.c:27
 load:0x4086e610,len:0x27e0
---- 0x4086e610: esp_flash_encryption_enabled at /home/felix/esp/esp-idf/components/bootloader_support/src/flash_encrypt.c:89
+--- 0x4086e610: esp_flash_encryption_enabled at tools/reference/esp-idf/components/bootloader_support/src/flash_encrypt.c:89
 entry 0x4086b910
---- 0x4086b910: call_start_cpu0 at /home/felix/esp/esp-idf/components/bootloader/subproject/main/bootloader_start.c:27
+--- 0x4086b910: call_start_cpu0 at tools/reference/esp-idf/components/bootloader/subproject/main/bootloader_start.c:27
 [0;32mI (72) cpu_start: Unicore app[0m
 [0;32mI (81) cpu_start: Pro cpu start user code[0m
 [0;32mI (81) cpu_start: cpu freq: 160000000 Hz[0m

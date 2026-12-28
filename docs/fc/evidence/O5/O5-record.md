@@ -104,7 +104,7 @@ OK
 ```
 
 ```
-$ source /home/felix/esp/esp-idf/export.sh
+$ source tools/reference/esp-idf/export.sh
 $ idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
 [3/9] Building C object .../fc_main.c.obj
 [4/9] Building C object .../control/control.c.obj
@@ -253,7 +253,7 @@ Total Test time (real) =   2.00 sec
 `test_control`: 17 tests, 0 failures.
 
 ```text
-$ source /home/felix/esp/esp-idf/export.sh
+$ source tools/reference/esp-idf/export.sh
 $ idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
 ...
 Project build complete.

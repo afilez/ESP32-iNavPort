@@ -1,13 +1,28 @@
-# Sensor Converter
+# Sensor Converter (ESP32-iNavPort)
 
-ESP32-C6 flight controller (FC) firmware. Ports are protocol-agnostic and
-protocols are selected at runtime, so the supported set is open-ended. Two
-build-time TARGETs exist: `FC_C6_GY87` (ESP32-C6) and `FC_S3_GY87` (ESP32-S3).
+Flight controller (FC) firmware for ESP32-C6 and ESP32-S3, ported from
+**iNav 8.0.0**. Ports are protocol-agnostic resources and protocols are bound at
+runtime, so the supported protocol set is open-ended. All board-specific pins,
+capabilities and default bindings live in a build-time **TARGET**; the shared FC
+stack (sensors, attitude, control, navigation, OSD, logging, MSP/CRSF
+telemetry, PWM output) is platform-independent C11 under `main/` and `hw/`.
+
+Current build-time TARGETs:
+
+| TARGET | Platform | Purpose |
+|---|---|---|
+| `FC_C6_GY87` | ESP32-C6 | C6 board with GY-87 IMU/baro/compass; production target |
+| `FC_C6_NOGYRO` | ESP32-C6 | C6 20P no-sensor/no-I2C variant using the candidate S output model |
+| `FC_S3_GY87` | ESP32-S3 | S3 SuperMini with GY-87; runtime/bench status is unverified (see Status) |
+
+`stm32f401/` sources are retained for reference only; there is no STM32 target
+selector and they are not part of the ESP-IDF build.
 
 ## Hardware
 
 Board on the bench: **ESP32-C6FH4** (QFN32), single HP RISC-V core + LP core,
-160 MHz, 4 MiB in-package flash, 512 KiB HP SRAM + 16 KiB LP SRAM.
+160 MHz, 4 MiB in-package flash, 512 KiB HP SRAM + 16 KiB LP SRAM. See
+`AGENTS.md` §HARDWARE LIMITS for the measured SRAM/MMU/serial-port limits.
 
 The full 4 MiB flash is used by a single custom, no-OTA partition table
 (`partitions.csv`): NVS 64 KiB at `0x9000`, `phy_init` 4 KiB at `0x19000`, and
@@ -15,7 +30,7 @@ one factory app partition of `0x3E0000` (3.875 MiB) at `0x20000`. There is no
 `otadata`, no OTA slot and no coredump partition; see
 `docs/fc/partition-layout.md`.
 
-`FC_C6_GY87` pin and port assignment:
+### `FC_C6_GY87` pin and port assignment
 
 | Link | Protocol | Pins | Direction |
 |---|---|---|---|
@@ -35,7 +50,7 @@ GPIO5 is claimed by the LP UART TX pad (`TARGET_LP_UART_TX_ENABLE=1`), so the
 LP path is dual-duplex. Console output and flashing use the
 ESP32-C6 USB-Serial/JTAG port, so UART0 stays free for the receiver.
 
-`FC_S3_GY87` pin and port assignment:
+### `FC_S3_GY87` pin and port assignment
 
 | Link | Protocol | Pins | Direction |
 |---|---|---|---|
@@ -52,6 +67,16 @@ GPIO8..GPIO13 supplies six of the seven PWM slots; GPIO7 is the high-index
 slot. The back-side solder pads remain reserved and are not part of this
 binding.
 
+### `FC_C6_NOGYRO` pin and port assignment
+
+20-pin SuperMini layout with no physical sensors and no I2C. UART pins are the
+same fixed pads as `FC_C6_GY87` (UART0 TX/RX GPIO16/17, UART1 TX/RX GPIO6/7,
+LP UART RX/TX GPIO4/5, ADC logical inputs GPIO0/1). Candidate S outputs are
+S1..S14 on GPIO20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7, 2, 3 with a 12-channel
+active hardware PWM limit; GPIO15 (status LED) is statically excluded and
+GPIO16/17 are reserved for UART0. See `main/targets/FC_C6_NOGYRO.h` and
+`docs/fc/fc-c6-nogyro-design.md`.
+
 The receiver link is bound at runtime through the serial usage table: CRSF at
 420000, SBUS at 100000 8E2 with RX inversion, IBUS at 115200. The LP UART is
 read by the LP core and handed to the HP core through an LP SRAM ring buffer.
@@ -59,34 +84,122 @@ read by the LP core and handed to the HP core through an LP SRAM ring buffer.
 ## Target instances
 
 A TARGET instance fixes the board pins and the default port capabilities.
-Selection is a Kconfig choice in `main/Kconfig.projbuild`; the entries are
-`FC_C6_GY87` and `FC_S3_GY87`. `tools/target.sh list` prints the selectable
-targets.
+Selection is a Kconfig choice in `main/Kconfig.projbuild`
+(`TARGET_FC_C6_GY87`, `TARGET_FC_C6_NOGYRO`, `TARGET_FC_S3_GY87`);
+`tools/target.sh list` prints the selectable targets. `sdkconfig.defaults` is
+the shared baseline and `sdkconfig.defaults.fc_s3_gy87` /
+`sdkconfig.defaults.fc_c6_nogyro` are per-target overlays. `tools/target.sh`
+generates `build-targets/<TARGET>/` and its derived `sdkconfig` from these
+tracked defaults, so a fresh checkout is reproducible and no ignored sdkconfig
+is required.
 
-`sdkconfig` and `sdkconfig.fc_c6_gy87` both select `CONFIG_TARGET_FC_C6_GY87=y`.
-`sdkconfig.fc_s3_gy87` selects `CONFIG_TARGET_FC_S3_GY87=y`; `FC_S3_GY87`
-builds and has been flashed; it boots to the CLI at 240 MHz, but runtime/bench
-validation is still pending. `TARGET_ESP32C6`
-and `TARGET_ESP32S3` are the platform macros. The `stm32f401/` platform sources
-are retained for reference but there is no STM32 target selector and they are
-not part of the ESP-IDF build.
+`TARGET_ESP32C6` and `TARGET_ESP32S3` are the platform macros.
+`TARGET_STM32F401` remains a platform macro, but there is no STM32 target
+selector.
+
+## Repository layout
+
+```
+.
+├── main/        shared FC application layer (protocol/, bridge/, uart/, rc/,
+│                sensors/, attitude/, control/, nav/, osd/, config/, cli/, ...)
+├── hw/          platform-independent HAL interfaces (hal_uart.h, ...)
+├── esp32c6/     ESP-IDF HAL + LP core program
+├── esp32s3/     ESP-IDF HAL + dual-core scheduler
+├── stm32f401/   retained platform sources (not built)
+├── test/        host CTest suite (CMake)
+├── tools/       build/verify scripts, host probes, reference snapshots
+├── bench/       standalone bench projects
+├── docs/        hardware docs + FC contracts (entry: docs/fc/README.md)
+├── third_party/ libfixmath (vendored, MIT; see THIRD_PARTY.md)
+└── mech/        SuperMini base mechanical files
+```
+
+Architecture: protocol drivers (`msp/crsf/ibus/sbus`, ...) -> `uart_manager` /
+`console` / `msp_serial` -> runtime usage table in `main/uart/serial_port.c`
+(port slots 0..2 UART, USB VCP slot, BLE slot) -> `hw/hal_uart.h` ->
+`esp32c6|esp32s3|stm32f401/hal_uart.c`. The FC entry point is `main/main.c`
+(`app_main()`) -> `fcMain()` in `main/fc_main.c`; see
+`docs/hardware_design.md` for the port model.
+
+## Documentation and AI reading guide
+
+- `AGENTS.md` — project rules, hardware limits, port model, build targets,
+  conventions, reference/toolchain locations. Start here.
+- `docs/fc/engineering-rules.md` — mandatory evidence/behaviour rules
+  (no invented behaviour; iNav 8.0.0 and user/board facts are authoritative).
+- `docs/fc/README.md` — current FC documentation index (contracts, components,
+  design notes, archived records).
+- `docs/fc/03-interface-and-acceptance.md`, `docs/fc/acceptance.yaml`,
+  `docs/fc/02-coordinate-and-units.md`, `docs/fc/components/README.md` —
+  interface/acceptance contracts, units and component contracts.
+- `docs/hardware_design.md`, `docs/esp32s3_supermini_platform.md`,
+  `docs/fc/partition-layout.md`, `docs/fc/provisioning.md` — board, platform
+  and deployment facts.
+- `docs/archive/` and `docs/fc/evidence/` are frozen historical records, not
+  current contracts or behaviour sources.
+
+Suggested AI reading order: `AGENTS.md` -> `docs/fc/engineering-rules.md` ->
+`docs/fc/README.md` -> `docs/fc/03-interface-and-acceptance.md` ->
+`docs/fc/components/README.md` -> relevant component doc/code. For symbol
+lookup, `AGENTS.md` requires `codebase-memory-mcp` (project
+`sensor_converter`) before `grep`/`glob`.
+
+## Toolchain and reference repositories
+
+The project uses local symlinks under `tools/reference/` so tools and
+references are reached through stable in-project paths. These symlinks are
+machine-local and ignored by Git; recreate them on a fresh checkout (replace
+the placeholders with the local checkout directories):
+
+```bash
+ln -s <path-to-esp-idf>           tools/reference/esp-idf
+ln -s <path-to-inav-8.0.0>        tools/reference/inav
+ln -s <path-to-inav-configurator> tools/reference/inav-configurator
+ln -s <path-to-inav-7.1.0-rc1>    tools/reference/inav-7.1.0-rc1
+```
+
+| Symlink | Source checkout | Role |
+|---|---|---|
+| `tools/reference/esp-idf` | local ESP-IDF v5.5.6 checkout | ESP-IDF toolchain |
+| `tools/reference/inav` | local iNav 8.0.0 checkout | iNav 8.0.0 behavioural reference (authoritative) |
+| `tools/reference/inav-configurator` | local iNav Configurator 8.0.1 checkout | iNav Configurator 8.0.1 reference |
+| `tools/reference/inav-7.1.0-rc1` | local iNav 7.1.0-RC1 checkout | old iNav 7.1.0-RC1 reference (directory name is misleading) |
+
+Tracked reference snapshots (committed, no external checkout needed):
+`tools/reference/inav-8.0.0-locations.md`,
+`tools/reference/inav-8.0.0-settings.yaml`,
+`tools/reference/project-authority-settings.yaml`.
 
 ## Build
 
+ESP-IDF v5.5.6 is expected. Load the toolchain either through the symlink or
+`$IDF_PATH`:
+
 ```bash
-. $IDF_PATH/export.sh
-
-# ESP32-C6
-idf.py set-target esp32c6
-idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_c6_gy87 build
-
-# ESP32-S3
-idf.py -B build_s3 -D SDKCONFIG=sdkconfig.fc_s3_gy87 -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.fc_s3_gy87" build
+export IDF_PATH="$PWD/tools/reference/esp-idf"
+. "$IDF_PATH/export.sh"
 ```
 
-`tools/target.sh build FC_C6_GY87` builds the same target into
-`build-targets/FC_C6_GY87`; `tools/target.sh build FC_S3_GY87` does the same for
-the S3 target.
+Preferred (one build tree per TARGET, sdkconfig derived from tracked defaults):
+
+```bash
+tools/target.sh list
+tools/target.sh build FC_C6_GY87
+tools/target.sh build FC_C6_NOGYRO
+tools/target.sh build FC_S3_GY87
+```
+
+Equivalent direct IDF commands (C6 GY87 example):
+
+```bash
+. tools/reference/esp-idf/export.sh
+idf.py -B build-targets/FC_C6_GY87 -D SDKCONFIG=sdkconfig.fc_c6_gy87 \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults" build
+```
+
+`tools/target.sh` also provides `build-all`, `test`, and
+`clean <TARGET>`.
 
 Host tests:
 
@@ -96,20 +209,28 @@ cmake --build test/build -j
 (cd test/build && ctest --output-on-failure)
 ```
 
-`tools/verify.sh` runs the host tests, the fixed-point/plan checks, the FC IDF
-build and the default IDF build.
+`tools/verify.sh` runs the host tests, fixed-point/plan checks, the FC IDF
+build and the default IDF build. `tools/verify-change.sh` selects the smallest
+verification set from `git diff`; `tools/check_fixed.sh`,
+`tools/check_plan.sh` and `tools/check_deviations.sh` are individual gates;
+`tools/sil_run.sh` runs the software-in-the-loop scenarios.
 
 ## Flash
 
+Flash the build tree produced by `tools/target.sh` with the same `-B` and
+`-D SDKCONFIG` arguments:
+
 ```bash
-idf.py -p /dev/ttyACM0 flash monitor
+idf.py -B build-targets/FC_C6_GY87 -D SDKCONFIG=sdkconfig.fc_c6_gy87 \
+    -p /dev/ttyACM0 flash monitor
 ```
 
 No BOOT press is needed: the USB-Serial/JTAG port enters download mode
 automatically. The app starts from flash after flashing; if the console stays
 silent, press RST/EN once (not BOOT).
 
-Post-`erase-flash` setup: re-provision the bench per `docs/fc/provisioning.md`.
+Post-`erase-flash` setup: re-provision the bench per
+`docs/fc/provisioning.md`.
 
 ## Host tools
 
@@ -117,19 +238,31 @@ Post-`erase-flash` setup: re-provision the bench per `docs/fc/provisioning.md`.
   telemetry on the receiver/telemetry link.
 - `tools/ibus_host/` scans and polls an IBUS sensor bus.
 - `tools/msp_probe/` and `tools/msp_test_hub/` exercise the MSP endpoints.
+- `tools/tcp_serial_bridge.py`, `tools/udp_serial_bridge.py` bridge serial
+  links for Configurator/host testing.
+- `tools/inav_import.py`, `tools/param_inav_index_check.py`,
+  `tools/check_mag_metadata.py` check iNav provenance/settings metadata.
 
 ## Status
 
-- `FC_C6_GY87` is the only production target; host tests and the ESP-IDF build
-  are the acceptance gate.
-- `FC_S3_GY87` builds as esp32s3 (609840-byte binary, 2026-11-19, application
-  `-O2`); flashed on 2026-11-19 and verified to boot to the CLI at 240 MHz.
-  HIL, peripheral bench tests and flight validation are still pending. See
-  `docs/fc/evidence/ESP32S3/bringup/p02-flash-240.md`.
-- The FC entry point is `main/main.c` -> `fcMain()`; sensor, attitude, control,
-  navigation, OSD, logging, MSP/CRSF telemetry and PWM output run from the FC
-  scheduler.
+- `FC_C6_GY87` is the production target; host tests and the ESP-IDF build are
+  the acceptance gate.
+- `FC_C6_NOGYRO` is wired as a build target (Kconfig, target header, tracked
+  defaults, candidate output tests); board-level validation items remain
+  deferred — see `docs/fc/fc-c6-nogyro-design.md` and
+  `docs/fc/candidate-output-model-design.md`.
+- `FC_S3_GY87` is wired and buildable, but old runtime claims (build size,
+  flash, 240 MHz, 100 Hz, load) are unverified and must not be treated as
+  facts; re-verify runtime/bench behaviour. See
+  `docs/esp32s3_supermini_platform.md` and
+  `docs/fc/evidence/ESP32S3/bringup/` for old records only.
+- BLE serial transport (`SERIAL_PORT_BLE`) Stage 1 is implemented and
+  board-validated on `FC_C6_GY87`; S3 board validation is pending (see
+  `docs/fc/ble-msp-transport-design.md`).
 - SBUS RX inversion relies on the ESP32-C6 HP/LP line-inversion capability.
+- Storage accepts only the current `STORAGE_VERSION` (see
+  `main/config/storage.h`); there is no migration path for older blobs — use
+  CLI `dump`/re-import per `AGENTS.md`.
 
 ## License
 

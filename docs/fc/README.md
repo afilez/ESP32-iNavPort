@@ -8,8 +8,8 @@ behavioural claims of its own; each entry below is the authority for its subject
 
 - [AGENTS.md](../../AGENTS.md) — project rules, hardware limits, port model,
   build targets, conventions, AI reading order, toolchain/reference symlinks.
-- iNav 8.0.0 source at `tools/reference/inav` (local symlink to
-  `/home/felix/Downloads/inav`, see `AGENTS.md` §REFERENCE SOURCES) — the
+- iNav 8.0.0 source at `tools/reference/inav` (local symlink, see
+  `AGENTS.md` §REFERENCE SOURCES) — the
   behavioural reference for every ported symbol, parameter, message and test
   criterion. Cite it by path and line; never cite a clone or a memory of it.
 - Evidence records under [`evidence/`](evidence/README.md) — measurements and

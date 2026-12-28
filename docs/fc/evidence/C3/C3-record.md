@@ -45,7 +45,7 @@ Focused executables:
 FC firmware:
 
 ```
-$ . $HOME/esp/esp-idf/export.sh
+$ . tools/reference/esp-idf/export.sh
 $ idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
 ...
 [12/12] check_sizes.py ...

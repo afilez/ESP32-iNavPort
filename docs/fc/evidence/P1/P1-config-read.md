@@ -13,7 +13,7 @@ No `fc_main.c`, config, CLI, CMake or other test file changed.
 ## Commands
 
 ```
-cd /home/felix/Downloads/sensor_converter/.work/r1-msp
+cd .work/r1-msp
 cmake -S test -B test/build          -> exit 0
 cmake --build test/build -j          -> exit 0
 ctest --test-dir test/build --output-on-failure

@@ -7,7 +7,7 @@ Depends on: P2 (transport), M4, B2
 
 ## 0. Provenance
 
-The dispatcher is `inav/src/main/fc/fc_msp.c` in the local iNav 8.0.0 tree.
+The dispatcher is `tools/reference/inav/src/main/fc/fc_msp.c` in the local iNav 8.0.0 tree.
 Line references below are 8.0.0 references.
 
 | Message | Id | iNav 8.0.0 reference | Difference |
@@ -21,7 +21,7 @@ Line references below are 8.0.0 references.
 | `MSP_SET_NAME` | 11 | `src/main/fc/fc_msp.c:3107`, `src/main/msp/msp_protocol.h:105` | Validates `dataSize <= 16`, stores the payload verbatim and NUL-pads `craftName[17]` |
 | `MSP_DATAFLASH_SUMMARY` | 70 | `src/main/fc/fc_msp.c:1163`, `src/main/msp/msp_protocol.h:174` | 13 bytes; the board has no dataflash, so flags are 0 and all three sizes are zero |
 | `MSP_MODE_RANGES` | 34 | `src/main/fc/fc_msp.c:746` | All `MAX_MODE_ACTIVATION_CONDITION_COUNT` slots are emitted, 4 bytes each, as iNav does |
-| `MSP_SET_MODE_RANGE` | 35 | `inav/src/main/fc/fc_msp.c` | 5-byte request `{slot, permanent id, aux, start, end}`, matching iNav; current handler is `main/protocol/msp/msp_fc.c` |
+| `MSP_SET_MODE_RANGE` | 35 | `tools/reference/inav/src/main/fc/fc_msp.c` | 5-byte request `{slot, permanent id, aux, start, end}`, matching iNav; current handler is `main/protocol/msp/msp_fc.c` |
 | `MSP_MIXER` | 42 | `src/main/fc/fc_msp.c:1043` | Sends 24 (custom airplane) instead of iNav's fallback 3 (quad X) |
 | `MSP_STATUS` | 101 | `src/main/fc/fc_msp.c:436`, `src/main/fc/fc_msp_box.c:479` | Same 11-byte layout; `i2cErrorCount` is always 0 and `sensorStatus` sets only bit 0 (accelerometer present) |
 | `MSP_RAW_IMU` | 102 | `src/main/fc/fc_msp.c:480` | Same order and wire scale; accel is converted from the +-16 g raw counts to 1 g = 512 and gyro from +-2000 dps raw counts to deg/s; the magnetometer is the physical Q15 gauss view converted with `round(q15*1090/32768)` (intentional deviation from iNav's normalized magADC) |
@@ -37,7 +37,7 @@ Line references below are 8.0.0 references.
 | `MSP_UID` | 160 | `src/main/fc/fc_msp.c:1006` | Same 3 x `uint32` |
 | `MSP_CALIBRATION_DATA` | 14 | `src/main/fc/fc_msp.c:1389`, `src/main/msp/msp_protocol.h:110` | Same 27-byte layout; the accel zero/gain come from C3, the mag zero/gain are the raw `magZero[3]`/`magGain[3]` (1024 unity), and the opflow scale has no source and reads zero |
 | `MSP_SET_CALIBRATION_DATA` | 15 | `src/main/fc/fc_msp.c:2525`, `src/main/msp/msp_protocol.h:111` | Lengths 18/20/22/24 update the raw mag zero, ignore opflow and preserve the persisted gain; 26/27 update zero and gain; other lengths are rejected; no save, `MSP_EEPROM_WRITE` persists |
-| `MSP_SET_REBOOT` | 68 | `inav/src/main/msp/msp_protocol.h:178`; no `case` in `fc_msp.c` | ACK only: this platform layer has no reboot hook, so the host must power-cycle or pulse RST |
+| `MSP_SET_REBOOT` | 68 | `tools/reference/inav/src/main/msp/msp_protocol.h:178`; no `case` in `fc_msp.c` | ACK only: this platform layer has no reboot hook, so the host must power-cycle or pulse RST |
 | `MSP_EEPROM_WRITE` | 250 | `src/main/fc/fc_msp.c:2614` | Writes the parameter store through the forced storage hook; iNav also refuses the request while armed |
 | `MSP_SELECT_SETTING` | 210 | `src/main/fc/fc_msp.c:1849`, `src/main/msp/msp_protocol.h:269` | Only profile 0 exists; any other index or a payload longer than one byte is rejected, and a valid request returns an empty ACK |
 | `MSP_CURRENT_METER_CONFIG` | 40 | `src/main/fc/fc_msp.c:1036`, `src/main/msp/msp_protocol.h:136` | 7 bytes: scale i16, offset i16, type u8, capacity i16; read from the meter and battery parameters, not from a sensor |

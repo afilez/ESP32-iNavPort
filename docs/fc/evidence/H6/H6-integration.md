@@ -4,7 +4,7 @@ Input: H6 component record `docs/fc/evidence/H6/H6-record.md` (state -> colour
 driver already written, not built). Integration brief: register the driver,
 add C1 parameters, drive it from FC state, cover it with host tests.
 
-Work copy: `/home/felix/Downloads/sensor_converter/.work/r2-h6`.
+Work copy: `.work/r2-h6`.
 No git command was run. `docs/fc/TASKS.md` was not edited.
 
 ## Produced / edited
@@ -65,7 +65,7 @@ no such macro, so both parameters are present there.
 ## Host verification
 
 ```bash
-cd /home/felix/Downloads/sensor_converter/.work/r2-h6
+cd .work/r2-h6
 cmake -S test -B test/build
 cmake --build test/build -j
 ctest --test-dir test/build --output-on-failure
