@@ -1,5 +1,7 @@
 # ESP32-iNavPort
 
+Chinese documentation: [README.zh-CN.md](README.zh-CN.md) · [iNav implementation differences (Chinese)](docs/fc/inav-implementation-differences.zh-CN.md)
+
 Flight controller (FC) firmware for ESP32-C6 and ESP32-S3, ported from
 **iNav 8.0.0**. Ports are protocol-agnostic resources and protocols are bound at
 runtime, so the supported protocol set is open-ended. All board-specific pins,

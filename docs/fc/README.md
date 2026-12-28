@@ -75,6 +75,10 @@ iNav surface compliance:
 - [inav-8.0-business-logic-differences.md](inav-8.0-business-logic-differences.md)
   — current module-by-module business-logic checklist, including boot
   calibration, arming gates, emergency/forced arming and safety conventions.
+- [inav-implementation-differences.zh-CN.md](inav-implementation-differences.zh-CN.md)
+  — Chinese overview of firmware and hardware implementation differences from
+  iNav (multi-RX instances, disarmed throttle servo override, fixed-point/no
+  FPU, UART half-duplex and external circuit guidance).
 
 GNSS:
 
