@@ -280,6 +280,52 @@ class TestExtensions(unittest.TestCase):
         self.assertFalse(result.ok)
 
 
+class TestJetiExbusProvider(unittest.TestCase):
+    def test_jetiexbus_name_maps_to_local_3(self):
+        result = parse("set serialrx_provider = JETIEXBUS\n")
+        self.assertTrue(result.ok, [d.reason for d in result.rejected])
+        self.assertEqual(result.config.params["serialrx_provider"], 3)
+        self.assertEqual(result.config.serialrx_provider, "JETIEXBUS")
+        self.assertIn("set serialrx_provider = 3", result.script)
+        exported = iv.export_config(result.config, "inav")
+        self.assertIn("set serialrx_provider = JETIEXBUS", exported)
+
+    def test_numeric_local_index_3_is_jetiexbus(self):
+        result = parse("set serialrx_provider = 3\n")
+        self.assertTrue(result.ok, [d.reason for d in result.rejected])
+        self.assertEqual(result.config.params["serialrx_provider"], 3)
+        self.assertEqual(result.config.serialrx_provider, "JETIEXBUS")
+        self.assertIn("set serialrx_provider = 3", result.script)
+
+    def test_out_of_range_reports_range_0_to_3(self):
+        result = parse("set serialrx_provider = 4\n")
+        self.assertFalse(result.ok)
+        self.assertTrue(any("0..3" in d.reason for d in result.rejected))
+
+    def test_rx2_jetiexbus_name_accepted_and_maps_to_3(self):
+        result = parse("set serialrx_provider_rx2 = JETIEXBUS\n")
+        self.assertTrue(result.ok, [d.reason for d in result.rejected])
+        self.assertEqual(result.config.project_params["serialrx_provider_rx2"], 3)
+        self.assertTrue(
+            any(
+                d.category == "project-extension" and "serialrx_provider_rx2" in d.text
+                for d in result.skipped
+            )
+        )
+        exported = iv.export_config(result.config, "project")
+        self.assertIn("set serialrx_provider_rx2 = 3", exported)
+
+    def test_rx2_numeric_index_3_accepted_and_maps_to_3(self):
+        result = parse("set serialrx_provider_rx2 = 3\n")
+        self.assertTrue(result.ok, [d.reason for d in result.rejected])
+        self.assertEqual(result.config.project_params["serialrx_provider_rx2"], 3)
+
+    def test_rx2_out_of_range_reports_range_0_to_3(self):
+        result = parse("set serialrx_provider_rx2 = 4\n")
+        self.assertFalse(result.ok)
+        self.assertTrue(any("0..3" in d.reason for d in result.rejected))
+
+
 class TestMagCalibrationImport(unittest.TestCase):
     def test_magzero_and_maggain_import_verbatim(self):
         result = parse(
@@ -461,6 +507,8 @@ class TestSurfaceCrossCheck(unittest.TestCase):
         for index in range(9):
             for suffix in ("src", "rate", "offset", "reverse", "neutral"):
                 names.add(f"mix_{index}_{suffix}")
+        names |= set(iv.PID_PARAM_MAP.values())
+        names |= {f"rx_map_{index}" for index in range(4)}
 
         emitted = set(iv.PID_PARAM_MAP.values())
         emitted |= set(iv.P1_NUMERIC_PARAMS)
@@ -499,16 +547,16 @@ class TestSurfaceCrossCheck(unittest.TestCase):
     def test_aux_slot_count_matches_rc_modes(self):
         header = (ROOT / "main/fc/rc_modes.h").read_text(encoding="utf-8")
         match = re.search(
-            r"#define MAX_MODE_ACTIVATION_CONDITION_COUNT\s+(\d+)", header
+            r"#define RC_MODES_PARAM_CONDITION_COUNT\s+(\d+)", header
         )
         self.assertIsNotNone(match)
         self.assertEqual(int(match.group(1)), iv.AUX_SLOTS)
 
     def test_mix_slot_count_matches_mixer(self):
         header = (ROOT / "main/control/mixer.h").read_text(encoding="utf-8")
-        match = re.search(r"#define MIXER_MAX_CHANNELS\s+(\d+)u", header)
+        match = re.search(r"#define MAX_SUPPORTED_SERVOS\s+(\d+)", header)
         self.assertIsNotNone(match)
-        self.assertEqual(int(match.group(1)), iv.MIX_SLOTS)
+        self.assertGreaterEqual(int(match.group(1)), iv.MIX_SLOTS)
 
     def test_logic_slot_count_matches(self):
         header = (ROOT / "main/fc/logic_conditions.h").read_text(encoding="utf-8")

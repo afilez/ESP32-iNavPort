@@ -4433,12 +4433,13 @@ static void test_setting_info_lookup_table(void)
         0x00,                   /* MASTER_VALUE */
         0x40,                   /* MODE_LOOKUP */
         0x00, 0x00, 0x00, 0x00, /* min 0 */
-        0x02, 0x00, 0x00, 0x00, /* max 2 (three values) */
+        0x03, 0x00, 0x00, 0x00, /* max 3 (four values) */
         0x00, 0x00,             /* setting index, patched below */
         0x00, 0x00,             /* profile 0, count 0 */
         'C', 'R', 'S', 'F', 0x00,
         'I', 'B', 'U', 'S', 0x00,
         'S', 'B', 'U', 'S', 0x00,
+        'J', 'E', 'T', 'I', 'E', 'X', 'B', 'U', 'S', 0x00,
         0x00                    /* value CRSF (0) */
     };
     uint8_t reply[128];
@@ -4474,7 +4475,7 @@ static void test_setting_write_lookup_round_trip(void)
     int32_t value = 0;
 
     TEST_ASSERT_NOT_NULL(enums);
-    TEST_ASSERT_EQUAL_UINT16(3, enums->count);
+    TEST_ASSERT_EQUAL_UINT16(4, enums->count);
 
     memset(payload, 0, sizeof(payload));
     memcpy(payload, "serialrx_provider", sizeof("serialrx_provider"));
@@ -4488,6 +4489,24 @@ static void test_setting_write_lookup_round_trip(void)
     {
         const uint8_t read[] = "serialrx_provider";
         const uint8_t expected[] = {0x02};
+
+        expectReplyWithPayload(MSP2_COMMON_SETTING, read,
+                               (uint16_t)sizeof(read), expected,
+                               (int)sizeof(expected));
+    }
+
+    memset(payload, 0, sizeof(payload));
+    memcpy(payload, "serialrx_provider", sizeof("serialrx_provider"));
+    payload[sizeof("serialrx_provider")] = 3; /* JETIEXBUS */
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                        sizeof(payload), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("serialrx_provider", &value));
+    TEST_ASSERT_EQUAL_INT32(3, value);
+
+    {
+        const uint8_t read[] = "serialrx_provider";
+        const uint8_t expected[] = {0x03};
 
         expectReplyWithPayload(MSP2_COMMON_SETTING, read,
                                (uint16_t)sizeof(read), expected,
@@ -4784,7 +4803,7 @@ static void test_setting_write_rejects_out_of_range_lookup(void)
 
     memset(payload, 0, sizeof(payload));
     memcpy(payload, "serialrx_provider", sizeof("serialrx_provider"));
-    payload[sizeof("serialrx_provider")] = 3;
+    payload[sizeof("serialrx_provider")] = 4;
 
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_SETTING, payload,
                                          sizeof(payload), reply, sizeof(reply)));
@@ -6031,6 +6050,16 @@ static void test_set_rx_config_writes_each_field_to_its_parameter(void)
     TEST_ASSERT_EQUAL_HEX8(0x03, reply[9]);
     TEST_ASSERT_EQUAL_HEX8(0xD0, reply[10]);
     TEST_ASSERT_EQUAL_HEX8(0x07, reply[11]);
+
+    /* JETIEXBUS: iNav serialrx enum 5 maps to local provider 3 and back. */
+    buildRxConfigPayload(payload);
+    payload[0] = 5;
+    TEST_ASSERT_TRUE(runAccepted(45, payload, (int)sizeof(payload)));
+    TEST_ASSERT_TRUE(paramGet("serialrx_provider", &provider));
+    TEST_ASSERT_EQUAL_INT(3, provider);
+    TEST_ASSERT_EQUAL_INT(24, runRequest(44, NULL, 0, reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8(5, reply[0]);
 }
 
 static void test_set_rx_config_rejects_invalid_frames(void)
@@ -6041,6 +6070,10 @@ static void test_set_rx_config_rejects_invalid_frames(void)
     TEST_ASSERT_FALSE(runAccepted(45, payload, 23));
 
     payload[0] = 0;
+    TEST_ASSERT_FALSE(runAccepted(45, payload, (int)sizeof(payload)));
+
+    buildRxConfigPayload(payload);
+    payload[0] = 3; /* iNav SUMD; only JETIEXBUS is iNav 5 */
     TEST_ASSERT_FALSE(runAccepted(45, payload, (int)sizeof(payload)));
 
     buildRxConfigPayload(payload);

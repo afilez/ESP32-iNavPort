@@ -188,7 +188,7 @@ INAV_SERIAL_RX_NAMES = [
     "FBUS",
 ]
 # Local serialrx_provider enum (port_config.h / param.c).
-LOCAL_PROVIDER_NAMES = ["CRSF", "IBUS", "SBUS"]
+LOCAL_PROVIDER_NAMES = ["CRSF", "IBUS", "SBUS", "JETIEXBUS"]
 
 # iNav failsafe_procedure table (fc/settings.yaml).
 FAILSAFE_PROCEDURE_NAMES = ["LAND", "DROP", "RTH", "NONE"]
@@ -262,7 +262,7 @@ PROJECT_EXTENSION_PARAMS = {
     "feature_status_led": (0, 1),
     "beeper_pin": (0, 255),
     "receiver2_type": (0, 3),
-    "serialrx_provider_rx2": (0, 2),
+    "serialrx_provider_rx2": (0, 3),
     "failsafe_channel_rx2": (0, 16),
 }
 
@@ -747,7 +747,7 @@ class InavImporter:
                         "core",
                         line_no,
                         line,
-                        "numeric serialrx_provider_rx2 is a local enum index (0..2)",
+                        f"numeric serialrx_provider_rx2 is a local enum index (0..{len(LOCAL_PROVIDER_NAMES) - 1})",
                     )
                     return
                 provider = LOCAL_PROVIDER_NAMES[value]
@@ -1036,7 +1036,7 @@ class InavImporter:
                     "core",
                     line_no,
                     line,
-                    "numeric serialrx_provider is a local enum index (0..2)",
+                    f"numeric serialrx_provider is a local enum index (0..{len(LOCAL_PROVIDER_NAMES) - 1})",
                 )
                 return
             provider = LOCAL_PROVIDER_NAMES[value]

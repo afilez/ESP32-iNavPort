@@ -565,9 +565,10 @@ static uint8_t outputMappingBuildExt2(outputMappingEntry_t *entries)
 #define MSP_FC_SERVO_PWM_RATE_DEFAULT 50
 
 /* iNav rxSerialReceiverType_e (inav-6.0/src/main/rx/rx.h:70-83). */
-#define MSP_FC_SERIALRX_SBUS  2
-#define MSP_FC_SERIALRX_IBUS  4
-#define MSP_FC_SERIALRX_CRSF  6
+#define MSP_FC_SERIALRX_SBUS      2
+#define MSP_FC_SERIALRX_IBUS      4
+#define MSP_FC_SERIALRX_JETIEXBUS 5
+#define MSP_FC_SERIALRX_CRSF      6
 
 /* iNav rxReceiverType_e (inav-6.0/src/main/rx/rx.h:58-63). */
 #define MSP_FC_RX_TYPE_SERIAL 1
@@ -3035,6 +3036,8 @@ static uint8_t inavSerialRxProvider(void)
         return MSP_FC_SERIALRX_IBUS;
     case PORT_PROVIDER_SBUS:
         return MSP_FC_SERIALRX_SBUS;
+    case PORT_PROVIDER_JETIEXBUS:
+        return MSP_FC_SERIALRX_JETIEXBUS;
     default:
         return 0;
     }
@@ -3999,6 +4002,9 @@ static int handleRxConfigSet(const mspPacket_t *request, uint8_t *reply,
         break;
     case MSP_FC_SERIALRX_SBUS:
         provider = PORT_PROVIDER_SBUS;
+        break;
+    case MSP_FC_SERIALRX_JETIEXBUS:
+        provider = PORT_PROVIDER_JETIEXBUS;
         break;
     default:
         return -1;
