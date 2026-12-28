@@ -1214,8 +1214,8 @@ void test_jetiexbus_opens_125000_half_duplex_without_inversion(void)
 
     makePortConfig(&cfg, PORT_PROVIDER_JETIEXBUS, 0u, false);
     TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
-    TEST_ASSERT_FALSE(rxInit());
-    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
     TEST_ASSERT_EQUAL_UINT32(125000u, mockSerialPlatformBaud(0u));
     TEST_ASSERT_FALSE(mockSerialPlatformRxInvert(0u));
     TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX,
@@ -1249,7 +1249,8 @@ void test_jetiexbus_primary_accepts_a_different_backup_provider(void)
                        1u, 1u, 0u);
     TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
     TEST_ASSERT_TRUE(rxInit());
-    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_EQUAL_UINT32(125000u, mockSerialPlatformBaud(0u));
     TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(1u));
     TEST_ASSERT_EQUAL_UINT32(420000u, mockSerialPlatformBaud(1u));
     TEST_ASSERT_FALSE(mockSerialPlatformRxInvert(1u));

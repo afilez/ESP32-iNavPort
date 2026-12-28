@@ -145,6 +145,7 @@ idf_component_register(
         "protocol/ibus/ibus_telemetry_port.c"
         "protocol/ibus/ibus_esc.c"
         "protocol/ibus/ibus_master_service.c"
+        "protocol/jeti/jeti_exbus_protocol.c"
         "protocol/sbus/sbus.c"
         "protocol/sbus/sbus_output.c"
         "bridge/ibus_telemetry.c"

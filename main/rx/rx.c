@@ -1049,6 +1049,23 @@ void rxServiceIbus(void)
     }
 }
 
+void rxServiceJeti(void)
+{
+    for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
+        rxRuntimeConfig_t *runtime;
+
+        if (instance >= s_configCount) {
+            break;
+        }
+        runtime = runtimeAt(instance);
+        if (s_opened[instance] &&
+            runtime->provider == RX_PROVIDER_JETIEXBUS &&
+            runtime->rcProcessFrameFn != NULL) {
+            (void)runtime->rcProcessFrameFn(runtime);
+        }
+    }
+}
+
 const rcChannels_t *rxGetChannels(void)
 {
     return &s_channels;

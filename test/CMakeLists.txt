@@ -150,6 +150,7 @@ set(RX_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_jetiexbus.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/jeti/jeti_exbus_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/mock_serial_platform.c
 )
@@ -189,6 +190,18 @@ add_executable(test_rx_sbus
 target_compile_definitions(test_rx_sbus PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_rx_sbus -lm)
 add_test(NAME test_rx_sbus COMMAND test_rx_sbus)
+
+add_executable(test_rx_jeti
+    spec/test_rx_jeti.c
+    spec/mocks/fake_uart.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${RX_SOURCES}
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_rx_jeti PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
+target_link_libraries(test_rx_jeti -lm)
+add_test(NAME test_rx_jeti COMMAND test_rx_jeti)
 
 include_directories(
     ${CMAKE_SOURCE_DIR}/../main/math
@@ -1716,6 +1729,7 @@ add_executable(test_hil_arming
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_jetiexbus.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/jeti/jeti_exbus_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c

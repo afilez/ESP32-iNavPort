@@ -203,6 +203,11 @@ void rxProcess(void);
  * 1000 Hz, so this is the closest supported rate, not an equivalent one. */
 void rxServiceIbus(void);
 
+/* Service the JETI EX Bus parser at the high-rate JETI slot cadence without
+ * republishing channels.  rxServiceJeti() is the sole parser driver for
+ * RX_PROVIDER_JETIEXBUS (D28); rxProcess() keeps channel publication. */
+void rxServiceJeti(void);
+
 /* iNav serialRxInit(): provider switch that installs the runtime callbacks. */
 bool serialRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime);
 
