@@ -1,11 +1,11 @@
-# Sensor Converter — 单元测试基建
+# ESP32-iNavPort — 单元测试基建
 
 ## OVERVIEW
 基于 **Ceedling + Unity** 的嵌入式C单元测试框架。支持在任意 x86/Linux 环境运行所有纯逻辑模块测试，通过 Mock 拦截平台层调用。
 
 ## DIRECTORY STRUCTURE
 ```
-sensor_converter/
+ESP32-iNavPort/
 ├── test/                          # 测试根目录
 │   ├── Cevnile.rockspec           # Ceedling 构建配置 (Rockspec)
 │   ├── Cevnile.yml                # Cevnile 配置 (测试项目设置)

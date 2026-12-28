@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MSP / CLI probe for the sensor_converter FC bench board.
+"""MSP / CLI probe for the ESP32-iNavPort FC bench board.
 
 Why this file exists: the previous round rebuilt equivalent throwaway scripts
 outside the tree on every turn, which left no artifact and made page-level conformance

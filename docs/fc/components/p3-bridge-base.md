@@ -60,7 +60,7 @@ link suppresses telemetry, parser CRC errors are counted by the host tools.
 
 ## 7. Tests
 
-- Existing `sensor_converter_tests`, `ibus_master_tests`, `rc_output_tests`
+- Existing `inav_port_tests`, `ibus_master_tests`, `rc_output_tests`
   stay green.
 - I1 regression: CRSF channels, MSP airspeed, 0x0A at 10 Hz, PWM safe on the
   FC target.

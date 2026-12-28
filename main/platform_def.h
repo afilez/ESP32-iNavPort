@@ -1,5 +1,5 @@
 /*
- * Platform definitions for sensor converter targets.
+ * Platform definitions for ESP32-iNavPort targets.
  *
  * Auto-detects build system: ESP-IDF reads CONFIG_TARGET_ from sdkconfig,
  * other toolchains require explicit #define or compile flag.

@@ -23,7 +23,7 @@ finds nothing.
 CMake targets and test names:
 
 ```
-sensor_converter_tests        protocol and bridge (existing)
+inav_port_tests               protocol and bridge (existing)
 ibus_master_tests             IBUS master (existing)
 rc_output_tests               output layer (existing)
 test_fixed / test_quat / ...  one per component

@@ -1,4 +1,4 @@
-menu "Sensor Converter"
+menu "ESP32-iNavPort"
 
     choice TARGET_INSTANCE
         prompt "Target instance"

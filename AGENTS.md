@@ -1,4 +1,4 @@
-# SENSOR CONVERTER — ESP32-C6 飞控固件
+# ESP32-iNavPort — ESP32-C6 飞控固件
 
 ## 首要原则（先于一切）
 
@@ -12,7 +12,7 @@
 - 先分析“屎的成分”而不先看基准。
 
 ## CODE NAVIGATION（符号查询强制优先）
-查找任何符号（函数/类型/宏/变量定义与引用）、调用关系、数据流、影响面、架构时，**必须首先使用 `codebase-memory-mcp`**（项目名 `sensor_converter`）；`grep`/`glob` 仅用于索引未覆盖的路径或 MCP 不可用时：
+查找任何符号（函数/类型/宏/变量定义与引用）、调用关系、数据流、影响面、架构时，**必须首先使用 `codebase-memory-mcp`**（项目名 `ESP32-iNavPort`）；`grep`/`glob` 仅用于索引未覆盖的路径或 MCP 不可用时：
 - 定义/实现定位 → `search_graph`、`get_code_snippet`
 - 调用方/被调用方、数据流 → `trace_path`
 - 多跳关系与复杂度 → `query_graph`
@@ -65,7 +65,7 @@ for old records only.
 
 ## STRUCTURE (non-obvious only)
 ```
-sensor_converter/              # 项目根
+ESP32-iNavPort/                # 项目根
 ├── hw/                        # 硬件抽象层 (uart, platform 定义)
 ├── main/                      # 共享应用层 (protocol/bridge/uart/target 绑定)
 ├── esp32c6/                   # ESP32-C6 实现 (ESP-IDF driver + lp_core 程序)
@@ -193,7 +193,7 @@ hw/hal_console.h → esp32c6/hal_console.c
 
 ## CRITICAL RULES
 - **配置读取硬规则**: `paramGet()` 等需要从 FLASH 加载并进行字符串分析/表扫描的配置读取，只允许在上电初始化和外部配置导入时使用；其余实时、周期、事件和请求响应路径必须读取已绑定或缓存的内存结构体。保存配置时要么保存后重启重新加载，要么在写入 FLASH 成功后立即同步更新内存结构体；禁止在实时系统中反复使用此类低效率配置读取代码
-- **符号查询强制优先 `codebase-memory-mcp`**（项目 `sensor_converter`）；禁止先用 `grep`/`glob` 找函数/类型/宏定义与调用关系（索引排除的 `docs/`、`tools/`、`third_party/`、`build*/` 除外）
+- **符号查询强制优先 `codebase-memory-mcp`**（项目 `ESP32-iNavPort`）；禁止先用 `grep`/`glob` 找函数/类型/宏定义与调用关系（索引排除的 `docs/`、`tools/`、`third_party/`、`build*/` 除外）
 - **平台相关代码必须放在 `hw/`, `esp32c6/`, `esp32s3/`, `stm32f401/`**; `main/` 下不可有直接 `#include "driver/uart.h"` 等平台依赖
 - **协议代码不可直接调用平台 UART**; 经 `uart_manager.*` 转发
 - **HAL 接口 `hw/hal_uart.h` 是平台无关的**; 所有协议层必须使用此接口

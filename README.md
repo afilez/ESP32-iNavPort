@@ -1,4 +1,4 @@
-# Sensor Converter (ESP32-iNavPort)
+# ESP32-iNavPort
 
 Flight controller (FC) firmware for ESP32-C6 and ESP32-S3, ported from
 **iNav 8.0.0**. Ports are protocol-agnostic resources and protocols are bound at
@@ -143,7 +143,7 @@ Suggested AI reading order: `AGENTS.md` -> `docs/fc/engineering-rules.md` ->
 `docs/fc/README.md` -> `docs/fc/03-interface-and-acceptance.md` ->
 `docs/fc/components/README.md` -> relevant component doc/code. For symbol
 lookup, `AGENTS.md` requires `codebase-memory-mcp` (project
-`sensor_converter`) before `grep`/`glob`.
+`ESP32-iNavPort`) before `grep`/`glob`.
 
 ## Toolchain and reference repositories
 

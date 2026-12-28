@@ -2,8 +2,9 @@
 
 ## Purpose
 
-Sensor Converter is an ESP32 flight controller (FC) firmware. There are two
-build-time TARGETs: `FC_C6_GY87` (ESP32-C6) and `FC_S3_GY87` (ESP32-S3).
+ESP32-iNavPort is an ESP32 flight controller (FC) firmware. The build-time
+TARGETs are `FC_C6_GY87` (ESP32-C6), `FC_C6_NOGYRO` (ESP32-C6, no sensors/I2C)
+and `FC_S3_GY87` (ESP32-S3).
 
 Ports are resources, not protocol identities. Any protocol driver may be bound to
 any port at runtime.

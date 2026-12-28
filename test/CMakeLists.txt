@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10)
-project(sensor_converter_tests LANGUAGES C)
+project(inav_port_tests LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -46,7 +46,7 @@ set(SENSOR_DRIVER_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/sensors/barometer.c
 )
 
-add_executable(sensor_converter_tests
+add_executable(inav_port_tests
     spec/test_runner.c
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
@@ -60,9 +60,9 @@ add_executable(sensor_converter_tests
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 
-target_link_libraries(sensor_converter_tests fixmath_host -lm)
-target_compile_definitions(sensor_converter_tests PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
-add_test(NAME sensor_converter_tests COMMAND sensor_converter_tests)
+target_link_libraries(inav_port_tests fixmath_host -lm)
+target_compile_definitions(inav_port_tests PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+add_test(NAME inav_port_tests COMMAND inav_port_tests)
 
 add_executable(msp_protocol_v2_tests
     spec/test_msp_protocol_v2.c
