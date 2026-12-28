@@ -18,6 +18,9 @@ uint32_t mockSerialPlatformOpenTotal(void);
 uint32_t mockSerialPlatformCloseTotal(void);
 void mockSerialPlatformSetBaudFailure(uint8_t identifier, bool fail);
 uint32_t mockSerialPlatformSetBaudCount(uint8_t identifier);
+void mockSerialPlatformSetTxIdle(uint8_t identifier, bool idle);
+bool mockSerialPlatformIsTxIdle(uint8_t identifier);
+void mockSerialPlatformSetTryWriteFailure(uint8_t identifier, bool fail);
 
 /*
  * Data queues for drivers that read and write through serial_port.  They are

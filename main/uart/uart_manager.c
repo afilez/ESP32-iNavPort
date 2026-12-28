@@ -111,6 +111,27 @@ static bool s_port0Init;
 static bool s_port1Init;
 static bool s_port2Init;
 
+static bool hpUartReady(uint8_t identifier)
+{
+    if (identifier >= UART_PORT_COUNT) {
+        return false;
+    }
+    if (identifier == 0u) {
+        return s_port0Init;
+    }
+#if TARGET_PORT1_ENABLE
+    if (identifier == 1u) {
+        return s_port1Init;
+    }
+#endif
+#if !TARGET_LP_UART && TARGET_PORT2_ENABLE
+    if (identifier == 2u) {
+        return s_port2Init;
+    }
+#endif
+    return false;
+}
+
 static uart_word_length_t toDataBits(uint8_t bits)
 {
     switch (bits) {
@@ -597,6 +618,50 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
     return len;
 }
 
+uint32_t serialPlatformRxPending(uint8_t identifier, int handle)
+{
+    size_t len = 0;
+
+    (void)handle;
+
+    if (identifier == SERIAL_PORT_USB || identifier == SERIAL_PORT_BLE) {
+        /* Not applicable: Jeti runs only on UART/LP UART. */
+        return 0u;
+    }
+#if TARGET_LP_UART
+    if (identifier == UART_PORT_LP) {
+        return lpUartRxPending();
+    }
+#endif
+    if (!hpUartReady(identifier)) {
+        return 0u;
+    }
+    if (uart_get_buffered_data_len((uart_port_t)identifier, &len) != ESP_OK) {
+        return 0u;
+    }
+    return (uint32_t)len;
+}
+
+bool serialPlatformTxIdle(uint8_t identifier, int handle)
+{
+    (void)handle;
+
+    if (identifier == SERIAL_PORT_USB || identifier == SERIAL_PORT_BLE) {
+        /* Not applicable fixed answer for existing non-Jeti transports. */
+        return true;
+    }
+#if TARGET_LP_UART
+    if (identifier == UART_PORT_LP) {
+        return lpUartTxIdle();
+    }
+#endif
+    if (!hpUartReady(identifier)) {
+        return false;
+    }
+    /* D29: non-blocking hardware TX-done query, never a blocking wait. */
+    return uart_wait_tx_done((uart_port_t)identifier, 0) == ESP_OK;
+}
+
 void uartDeinit(void)
 {
 #if TARGET_LP_UART
@@ -952,6 +1017,24 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
      * is no STM32 target selector, so HIL writes are dropped rather than
      * blocking. */
     return 0;
+}
+
+uint32_t serialPlatformRxPending(uint8_t identifier, int handle)
+{
+    (void)identifier;
+    (void)handle;
+
+    /* STM32 legacy branch is not a Jeti target; fixed not-applicable answer. */
+    return 0u;
+}
+
+bool serialPlatformTxIdle(uint8_t identifier, int handle)
+{
+    (void)identifier;
+    (void)handle;
+
+    /* Fixed not-applicable answer so existing non-Jeti paths never block. */
+    return true;
 }
 
 void uartDeinit(void)

@@ -102,6 +102,15 @@ int serialWrite(uint8_t identifier, const uint8_t *data, int len);
  */
 int serialTryWrite(uint8_t identifier, const uint8_t *data, int len);
 
+/*
+ * Non-blocking platform queries used by flow-controlled protocols.
+ * serialRxPending returns currently readable bytes (0 for closed/unknown).
+ * serialTxIdle reports transmit completion (false for closed/unknown).
+ * USB/BLE/STM32 not-applicable platform branches return 0/true respectively.
+ */
+uint32_t serialRxPending(uint8_t identifier);
+bool serialTxIdle(uint8_t identifier);
+
 /* Platform contract, implemented by uart_manager.c (or a host mock). */
 bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                         const uartFrameFormat_t *frame, bool rxInvert,
@@ -116,3 +125,7 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
  * A platform without a non-blocking primitive returns 0. */
 int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
                            int len);
+/* RX bytes currently buffered for identifier; 0 when unopened/unknown. */
+uint32_t serialPlatformRxPending(uint8_t identifier, int handle);
+/* Non-blocking TX completion query; false when unopened/unknown. */
+bool serialPlatformTxIdle(uint8_t identifier, int handle);

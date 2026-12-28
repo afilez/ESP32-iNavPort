@@ -208,6 +208,24 @@ uint32_t lpUartRxDropped(void)
     return (uint32_t)ulp_lp_uart_rx_dropped;
 }
 
+uint32_t lpUartRxPending(void)
+{
+    volatile uint32_t *head;
+    volatile uint32_t *tail;
+    uint32_t h;
+    uint32_t t;
+
+    if (!s_started) {
+        return 0u;
+    }
+    head = (volatile uint32_t *)&ulp_lp_uart_head;
+    tail = (volatile uint32_t *)&ulp_lp_uart_tail;
+    __sync_synchronize();
+    h = *head;
+    t = *tail;
+    return lpUartRingUsed(h, t);
+}
+
 int lpUartRead(uint8_t *buf, int maxLen, int timeoutMs)
 {
     if (buf == NULL || maxLen <= 0) {
@@ -242,6 +260,20 @@ int lpUartRead(uint8_t *buf, int maxLen, int timeoutMs)
     }
 
     return count;
+}
+
+bool lpUartTxIdle(void)
+{
+    volatile uint32_t *head;
+    volatile uint32_t *tail;
+
+    if (!s_started) {
+        return false;
+    }
+    head = (volatile uint32_t *)&ulp_lp_uart_tx_head;
+    tail = (volatile uint32_t *)&ulp_lp_uart_tx_tail;
+    __sync_synchronize();
+    return *head == *tail;
 }
 
 bool lpUartWaitTxDone(uint32_t timeoutMs)

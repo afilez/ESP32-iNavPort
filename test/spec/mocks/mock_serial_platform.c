@@ -14,6 +14,8 @@ static uint32_t s_openTotal;
 static uint32_t s_closeTotal;
 static uint32_t s_setBaudCount[SERIAL_PORT_COUNT];
 static bool s_failSetBaud[SERIAL_PORT_COUNT];
+static bool s_txIdle[SERIAL_PORT_COUNT];
+static bool s_failTryWrite[SERIAL_PORT_COUNT];
 
 #define MOCK_SERIAL_DATA_SIZE 1024
 
@@ -48,6 +50,10 @@ void mockSerialPlatformReset(void)
     s_closeTotal = 0u;
     memset(s_setBaudCount, 0, sizeof(s_setBaudCount));
     memset(s_failSetBaud, 0, sizeof(s_failSetBaud));
+    for (uint8_t i = 0; i < SERIAL_PORT_COUNT; ++i) {
+        s_txIdle[i] = true;
+    }
+    memset(s_failTryWrite, 0, sizeof(s_failTryWrite));
 }
 
 void mockSerialPlatformQueueRx(uint8_t identifier, const uint8_t *data,
@@ -192,6 +198,25 @@ uint32_t mockSerialPlatformSetBaudCount(uint8_t identifier)
     return identifier < SERIAL_PORT_COUNT ? s_setBaudCount[identifier] : 0u;
 }
 
+void mockSerialPlatformSetTxIdle(uint8_t identifier, bool idle)
+{
+    if (identifier < SERIAL_PORT_COUNT) {
+        s_txIdle[identifier] = idle;
+    }
+}
+
+bool mockSerialPlatformIsTxIdle(uint8_t identifier)
+{
+    return identifier < SERIAL_PORT_COUNT && s_txIdle[identifier];
+}
+
+void mockSerialPlatformSetTryWriteFailure(uint8_t identifier, bool fail)
+{
+    if (identifier < SERIAL_PORT_COUNT) {
+        s_failTryWrite[identifier] = fail;
+    }
+}
+
 bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
 {
     (void)handle;
@@ -202,6 +227,31 @@ bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
     s_baud[identifier] = baud;
     ++s_setBaudCount[identifier];
     return true;
+}
+
+uint32_t serialPlatformRxPending(uint8_t identifier, int handle)
+{
+    (void)handle;
+    if (identifier >= SERIAL_PORT_COUNT || !s_open[identifier]) {
+        return 0u;
+    }
+    if (identifier == SERIAL_PORT_USB || identifier == SERIAL_PORT_BLE) {
+        return 0u;
+    }
+    return (uint32_t)queueCount(s_data[identifier].rxHead,
+                                s_data[identifier].rxTail);
+}
+
+bool serialPlatformTxIdle(uint8_t identifier, int handle)
+{
+    (void)handle;
+    if (identifier >= SERIAL_PORT_COUNT || !s_open[identifier]) {
+        return false;
+    }
+    if (identifier == SERIAL_PORT_USB || identifier == SERIAL_PORT_BLE) {
+        return true;
+    }
+    return s_txIdle[identifier];
 }
 
 int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
@@ -256,7 +306,7 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
 
     (void)handle;
     if (identifier >= SERIAL_PORT_COUNT || !s_open[identifier] ||
-        data == NULL || len <= 0) {
+        data == NULL || len <= 0 || s_failTryWrite[identifier]) {
         return 0;
     }
     port = &s_data[identifier];

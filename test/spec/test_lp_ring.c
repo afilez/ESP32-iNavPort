@@ -32,6 +32,15 @@ static void test_empty_ring_reports_free_capacity(void)
     TEST_ASSERT_EQUAL_UINT32(0u, lpUartRingUsed(s_head, s_tail));
 }
 
+static void test_ring_used_zero_one_and_full(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0u, lpUartRingUsed(0u, 0u));
+    TEST_ASSERT_EQUAL_UINT32(1u, lpUartRingUsed(1u, 0u));
+    TEST_ASSERT_EQUAL_UINT32(LP_UART_RING_SIZE,
+                             lpUartRingUsed(LP_UART_RING_SIZE, 0u));
+    TEST_ASSERT_EQUAL_UINT32(1u, lpUartRingUsed(0u, 0xFFFFFFFFu));
+}
+
 static void test_partial_write_reports_accepted_count(void)
 {
     uint8_t fill[LP_UART_TX_RING_SIZE - 2];
@@ -118,6 +127,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_empty_ring_reports_free_capacity);
+    RUN_TEST(test_ring_used_zero_one_and_full);
     RUN_TEST(test_partial_write_reports_accepted_count);
     RUN_TEST(test_full_ring_accepts_nothing);
     RUN_TEST(test_wrap_around_preserves_payload_order);

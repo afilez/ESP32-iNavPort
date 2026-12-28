@@ -29,6 +29,12 @@ uint32_t lpUartRxBytes(void);
 /* RX bytes dropped by the LP ring producer since boot. */
 uint32_t lpUartRxDropped(void);
 
+/*
+ * RX bytes already moved into the HP-shared RX ring.  Bytes still in the LP
+ * UART FIFO are excluded.  Returns 0 when the LP link is stopped.
+ */
+uint32_t lpUartRxPending(void);
+
 int  lpUartRead(uint8_t *buf, int maxLen, int timeoutMs);
 
 /* Queue bytes into the LP SRAM TX ring for the LP core to drain.  Returns the
@@ -40,6 +46,13 @@ int  lpUartWrite(const uint8_t *data, int len);
  * the LP TX ring had room for every byte, 0 otherwise; never blocks and never
  * leaves a partial frame. */
 int  lpUartTryWrite(const uint8_t *data, int len);
+
+/*
+ * Non-blocking TX idle query: true when the LP TX ring is empty
+ * (head == tail).  As lpUartWaitTxDone() documents, this observes ring drain
+ * only and does not guarantee the final wire bit.  Returns false when stopped.
+ */
+bool lpUartTxIdle(void);
 
 /*
  * Wait until the LP TX ring is empty.  This observes ring drain, not the final

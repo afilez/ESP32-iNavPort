@@ -197,6 +197,31 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
     return len;
 }
 
+uint32_t serialPlatformRxPending(uint8_t identifier, int handle)
+{
+    (void)handle;
+    if (identifier == SERIAL_PORT_USB || identifier == SERIAL_PORT_BLE) {
+        return 0u;
+    }
+    if (identifier >= SERIAL_PORT_COUNT || !s_open[identifier]) {
+        return 0u;
+    }
+    int remaining = s_rxLen[identifier] - s_rxPos[identifier];
+    return remaining > 0 ? (uint32_t)remaining : 0u;
+}
+
+bool serialPlatformTxIdle(uint8_t identifier, int handle)
+{
+    (void)handle;
+    if (identifier == SERIAL_PORT_USB || identifier == SERIAL_PORT_BLE) {
+        return true;
+    }
+    if (identifier >= SERIAL_PORT_COUNT || !s_open[identifier]) {
+        return false;
+    }
+    return true;
+}
+
 bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
 {
     (void)handle;

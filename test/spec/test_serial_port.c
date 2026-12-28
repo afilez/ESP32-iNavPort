@@ -386,6 +386,119 @@ void test_half_duplex_allows_both_directions(void)
                           mockSerialPlatformCommMode(0u));
 }
 
+void test_queries_unopened_and_unknown_return_zero_false(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0u, serialRxPending(0u));
+    TEST_ASSERT_FALSE(serialTxIdle(0u));
+    TEST_ASSERT_EQUAL_UINT32(0u, serialRxPending(SERIAL_PORT_COUNT));
+    TEST_ASSERT_FALSE(serialTxIdle(SERIAL_PORT_COUNT));
+    TEST_ASSERT_EQUAL_UINT32(0u, serialPlatformRxPending(0u, 0));
+    TEST_ASSERT_FALSE(serialPlatformTxIdle(0u, 0));
+
+    TEST_ASSERT_TRUE(serialOpen(1u, PORT_FUNCTION_SERIAL_RX, 115200u,
+                                frame8n1(), false, false,
+                                SERIAL_COMM_HALF_DUPLEX, NULL));
+    serialClose(1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, serialRxPending(1u));
+    TEST_ASSERT_FALSE(serialTxIdle(1u));
+}
+
+void test_rx_pending_tracks_queue_and_reads(void)
+{
+    uint8_t in[3] = { 0x10u, 0x20u, 0x30u };
+    uint8_t out[2];
+
+    TEST_ASSERT_TRUE(serialOpen(1u, PORT_FUNCTION_SERIAL_RX, 115200u,
+                                frame8n1(), false, false,
+                                SERIAL_COMM_HALF_DUPLEX, NULL));
+    TEST_ASSERT_EQUAL_UINT32(0u, serialRxPending(1u));
+
+    mockSerialPlatformQueueRx(1u, in, (int)sizeof(in));
+    TEST_ASSERT_EQUAL_UINT32(3u, serialRxPending(1u));
+    TEST_ASSERT_EQUAL_INT(1, serialRead(1u, out, 1, 0));
+    TEST_ASSERT_EQUAL_UINT32(2u, serialRxPending(1u));
+    TEST_ASSERT_EQUAL_INT(2, serialRead(1u, out, (int)sizeof(out), 0));
+    TEST_ASSERT_EQUAL_UINT32(0u, serialRxPending(1u));
+    serialClose(1u);
+}
+
+void test_mock_tx_idle_toggles(void)
+{
+    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
+                                false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsTxIdle(0u));
+    TEST_ASSERT_TRUE(serialTxIdle(0u));
+
+    mockSerialPlatformSetTxIdle(0u, false);
+    TEST_ASSERT_FALSE(mockSerialPlatformIsTxIdle(0u));
+    TEST_ASSERT_FALSE(serialTxIdle(0u));
+
+    mockSerialPlatformSetTxIdle(0u, true);
+    TEST_ASSERT_TRUE(serialTxIdle(0u));
+    serialClose(0u);
+    TEST_ASSERT_FALSE(serialTxIdle(0u));
+}
+
+void test_not_applicable_queries_return_fixed_values(void)
+{
+    uint8_t rx[2] = { 0xAAu, 0x55u };
+
+    /*
+     * USB/BLE mirror uart_manager's frozen not-applicable branch (RX pending 0,
+     * TX idle true) even when the mock has queued RX or a programmed busy TX.
+     * The STM32 legacy branch has no host target and uses the same constants;
+     * it is verified by compilation, not linked into this mock test.
+     */
+    TEST_ASSERT_TRUE(serialOpen(SERIAL_PORT_USB, PORT_FUNCTION_MSP, 0u,
+                                frame8n1(), false, false,
+                                SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(serialOpen(SERIAL_PORT_BLE, PORT_FUNCTION_MSP, 0u,
+                                frame8n1(), false, false,
+                                SERIAL_COMM_FULL_DUPLEX, NULL));
+    mockSerialPlatformQueueRx(SERIAL_PORT_USB, rx, (int)sizeof(rx));
+    mockSerialPlatformQueueRx(SERIAL_PORT_BLE, rx, (int)sizeof(rx));
+    mockSerialPlatformSetTxIdle(SERIAL_PORT_USB, false);
+    mockSerialPlatformSetTxIdle(SERIAL_PORT_BLE, false);
+
+    TEST_ASSERT_EQUAL_UINT32(0u, serialRxPending(SERIAL_PORT_USB));
+    TEST_ASSERT_TRUE(serialTxIdle(SERIAL_PORT_USB));
+    TEST_ASSERT_EQUAL_UINT32(0u, serialRxPending(SERIAL_PORT_BLE));
+    TEST_ASSERT_TRUE(serialTxIdle(SERIAL_PORT_BLE));
+
+    serialClose(SERIAL_PORT_USB);
+    serialClose(SERIAL_PORT_BLE);
+}
+
+void test_try_write_full_or_failure_leaves_no_partial_frame(void)
+{
+    const uint8_t byte = 0xCCu;
+    const uint8_t frame[4] = { 1u, 2u, 3u, 4u };
+    uint8_t out[2048];
+    int filled = 0;
+
+    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
+                                false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+
+    while (serialTryWrite(0u, &byte, 1) == 1) {
+        ++filled;
+        TEST_ASSERT_TRUE(filled <= 4096);
+    }
+    TEST_ASSERT_TRUE(filled > 0);
+    TEST_ASSERT_EQUAL_INT(filled, mockSerialPlatformTxPending(0u));
+    TEST_ASSERT_EQUAL_INT(0, serialTryWrite(0u, frame, (int)sizeof(frame)));
+    TEST_ASSERT_EQUAL_INT(filled, mockSerialPlatformTxPending(0u));
+    TEST_ASSERT_EQUAL_INT(filled,
+                          mockSerialPlatformTakeTx(0u, out, (int)sizeof(out)));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(0u));
+
+    mockSerialPlatformSetTryWriteFailure(0u, true);
+    TEST_ASSERT_EQUAL_INT(0, serialTryWrite(0u, frame, (int)sizeof(frame)));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(0u));
+    TEST_ASSERT_EQUAL_INT(0,
+                          mockSerialPlatformTakeTx(0u, out, (int)sizeof(out)));
+    serialClose(0u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -410,5 +523,10 @@ int main(void)
     RUN_TEST(test_simplex_tx_rejects_reads);
     RUN_TEST(test_simplex_rx_rejects_writes);
     RUN_TEST(test_half_duplex_allows_both_directions);
+    RUN_TEST(test_queries_unopened_and_unknown_return_zero_false);
+    RUN_TEST(test_rx_pending_tracks_queue_and_reads);
+    RUN_TEST(test_mock_tx_idle_toggles);
+    RUN_TEST(test_not_applicable_queries_return_fixed_values);
+    RUN_TEST(test_try_write_full_or_failure_leaves_no_partial_frame);
     return UNITY_END();
 }

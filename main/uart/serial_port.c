@@ -193,6 +193,28 @@ int serialTryWrite(uint8_t identifier, const uint8_t *data, int len)
     return serialPlatformTryWrite(identifier, slot->handle, data, len);
 }
 
+uint32_t serialRxPending(uint8_t identifier)
+{
+    serialPortUsage_t *slot = serialFindUsage(identifier);
+
+    if (slot == NULL || slot->function == PORT_FUNCTION_NONE ||
+        slot->handle == SERIAL_PORT_NONE) {
+        return 0u;
+    }
+    return serialPlatformRxPending(identifier, slot->handle);
+}
+
+bool serialTxIdle(uint8_t identifier)
+{
+    serialPortUsage_t *slot = serialFindUsage(identifier);
+
+    if (slot == NULL || slot->function == PORT_FUNCTION_NONE ||
+        slot->handle == SERIAL_PORT_NONE) {
+        return false;
+    }
+    return serialPlatformTxIdle(identifier, slot->handle);
+}
+
 static bool sameFrame(uartFrameFormat_t a, uartFrameFormat_t b)
 {
     return a.dataBits == b.dataBits && a.parity == b.parity &&
