@@ -43,7 +43,7 @@ Supersedes: `.sisyphus/plans/candidate-output-all-targets.md` 中关于“动态
 8. **iNav 用途分类**：`MOTOR|SERVO` 等价 `TIM_USE_OUTPUT_AUTO` 能力；LED 仅 LED 候选 pin 或显式 `LED` timer 组最低 S 槽；未来 SoftSerial/SoftSPI 等消费者如实现，占用其 S 槽并使其在占用期间不可作 motor/servo 输出。
 9. **解锁禁止**：`ARMING_DISABLED_PWM_OUTPUT_ERROR` 在 motor 或必需 servo（含 gap）无法分配/初始化时置位，含 `unassignedServoCount > 0`、频率/HAL init 失败；纯 LED/SoftSerial 独立失败不置位，除非导致 motor/servo 可用槽不足。
 10. **不复刻旧错误**：不按唯一 target 去重压缩；不把可选 servo 未分配当作可解锁；不在运行时 `nextFreeSourceS()`/重解析/重初始化；不删启动期 claims。
-11. **存储与协议面**：`STORAGE_VERSION=38`、参数表 386 行/顺序不变；PG registry 63 groups、20 PG blocks（含 PG 1032 `timer_overrides`，storage block 60）；不新增持久化 mapping/candidate 字段、CLI `resource candidates`。`resource` 仍只显示启动 active 已分配功能，`resource output` 为逐行格式。
+11. **存储与协议面**：Rev 4 冻结时 `STORAGE_VERSION=38`、参数表 386 行、PG registry 63 groups；JETI 追加 `report_cell_voltage` 后当前为 **`STORAGE_VERSION=39`、参数表 387 行、PG registry 64 groups**，仍为 20 PG blocks（含 PG 1032 `timer_overrides`，storage block 60）。模型不新增持久化 mapping/candidate 字段或 CLI `resource candidates`；`resource` 仍只显示启动 active 已分配功能，`resource output` 为逐行格式。
 
 ### 1.3 iNav 基准事实（`REFERENCE_BEHAVIOR`）
 
@@ -487,7 +487,7 @@ Resolver `outputCandidateResolve(input, plan)` 是纯函数（不读 TARGET/stor
 - 不得移除启动期 claims；不得让 UART/ADC/LED 占用 pin 分配给 motor/servo；
 - 不得引入 STM32 CH/AF 限制到 ESP32；不得改实测 LEDC/MCPWM 频率分组校验；
 - 不得让 `unassignedServoCount` 不阻止解锁；不得纯 LED/SoftSerial 独立失败误置 PWM 错误；
-- 不得新增未登记的 MSP 命令/字段、CLI `resource candidates`、候选 capability 列表、软 PWM/SoftSerial/SoftSPI；当前 storage 为 `STORAGE_VERSION=38`、参数表 386 行、PG registry 63 groups、20 PG blocks（含 block 60 `timer_overrides`），除已登记的 timer override 外不得改参数/PG/schema；不得修复无关旧问题；
+- 不得新增未登记的 MSP 命令/字段、CLI `resource candidates`、候选 capability 列表、软 PWM/SoftSerial/SoftSPI；当前 storage 为 `STORAGE_VERSION=39`、参数表 387 行、PG registry 64 groups、20 PG blocks（含 block 60 `timer_overrides`；v38 冻结时为 386 行/63 groups），除已登记的 timer override 外不得改参数/PG/schema；不得修复无关旧问题；
 - 不得修改 TARGET 固定槽默认值/legacy macros（`TARGET_OUTPUT_SLOTS` 等）；不得删静态排除；
 - 不得在运行期调用 `mixerUpdateStateFlags()`、`rcModesRebuildActiveBoxes()`、`loadCustomServoMixer()`、`outputModelRefresh()`、`rcOutputReconfigurePwm()`（有副作用版本）、`pwmOutputInit()`/HAL reinit；不得把 `rcOutputApplyPool` 的重复 `pwmOutputInit` 留在启动路径。
 
@@ -505,7 +505,7 @@ Resolver `outputCandidateResolve(input, plan)` 是纯函数（不读 TARGET/stor
 
 ### 7.3 存储与配置面不变量
 
-- `STORAGE_VERSION = 38`；参数表 386 rows/order、PG registry 63 groups、20 PG blocks（4593 -> 4600 字节 PG region 因新增 block 60 `timer_overrides` 7 字节）、固定 32-byte serial block 与 schema 不变；不新增持久化映射/candidate 字段；不迁移旧 blob；
+- Rev 4 冻结时为 `STORAGE_VERSION = 38`、参数表 386 rows/order、PG registry 63 groups、20 PG blocks（4593 -> 4600 字节 PG region 因新增 block 60 `timer_overrides` 7 字节）。当前代码为 `STORAGE_VERSION = 39`、387 rows、64 registry groups（JETI `report_cell_voltage` 追加），仍为 20 PG blocks、固定 32-byte serial block 与同一 schema；本模型不新增持久化映射/candidate 字段；不迁移旧 blob；
 - `TARGET_OUTPUT_SLOTS`/legacy 默认值、TARGET 静态排除不变；候选表顺序/数量、virtual timer 冲突类分组按 §3.1；参数/PG/schema 变更需明确登记。
 
 ## 8. 验收测试映射（后续任务）
@@ -535,7 +535,7 @@ Status: Task 2–5 已实现；host 测试与三 TARGET 构建通过；板级/HI
 
 ## 10. Rev 4 增量实现状态（2026-12-27）
 
-Status: Rev 4 增量已实现，host ctest 与三 TARGET IDF 构建通过；尚未提交、未烧录，板级/HIL 未验证。
+Status: Rev 4 增量已实现并已提交，host ctest 与三 TARGET IDF 构建通过；未烧录，板级/HIL 未验证。
 
 - 变更内容：虚拟 timer 按冲突类分组（NOGYRO 7 / GY87 6 / S3 3 组）；PG 1032 `timer_overrides` + storage block 60，storage v38 / 20 PG blocks / PG payload 4600；MSP 0x200E/0x200F 与 CLI `timer_output_mode`；启动快照 timer modes 与按组用途过滤分配；显式 `LED` timer 组选择外接 LED 引脚；无有效 LED 引脚时禁用 LED claim/init；`resource output` 改为逐行格式。
 - host 验证：`cmake --build test/build -j` exit 0；`ctest --test-dir test/build -j 8` **125/125 passed**。新增回归覆盖 timer override 存储/PG round-trip、MSP 0x200E/0x200F set/read/armed guard、CLI `timer_output_mode`、分组用途分配、LED 显式组/外接 pin、目标 LED timer 被 `MOTORS` 覆盖，以及三 TARGET mapping goldens。
@@ -545,4 +545,4 @@ Status: Rev 4 增量已实现，host ctest 与三 TARGET IDF 构建通过；尚�
   - `FC_C6_GY87`：`sensor_converter.bin` `0x126b70`（1,207,152 B），app partition free `0x2b9490`（70%）。
   - `FC_S3_GY87`：`sensor_converter.bin` `0xe9cf0`（957,680 B），app partition free `0x2f6310`（76%）。
 - 静态检查状态（未阻塞构建）：`tools/check_fixed.sh` 仍因既有未修改代码的 float/double 与 pi 规则项非零退出；`tools/check_plan.sh` 仍报告既有 O4 文档缺口与 provenance warnings；本轮未修改这些既有问题。
-- 未完成：板上烧录/验证（timer 模式、外接 LED、v38 配置失效提示）、最终提交（`main/pwm/timer_override.h` 为新文件，应与本轮改动一并纳入，不推送）。
+- 后续提交已完成（`main/pwm/timer_override.h` 等已纳入版本控制）；仍待板上烧录/验证（timer 模式、外接 LED、配置失效提示及当前 v39 基线）。

@@ -101,7 +101,7 @@ zero gain would divide by zero.
 - `PARAM_Q16` stores int32 Q16.16; display converts to decimal.
 - The table is static; no allocation.
 - Duplicate names make `paramInit` fail with a log.
-- Parameters used in the current hot path (`imu` 250 Hz / `control` 100 Hz) are cached by their owner after load.
+- Parameters used in the current hot path (`imu` 250 Hz / `control` at configured `looptime`, default 200 Hz) are cached by their owner after load.
 
 ## 5. Error handling
 

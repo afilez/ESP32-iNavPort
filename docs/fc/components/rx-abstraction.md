@@ -1,6 +1,7 @@
 # RX — Receiver Abstraction
 
-Status: implemented; host-tested; two-instance hot standby is host-only, no HIL
+Status: implemented; host-tested; two-instance hot standby is host-tested with
+limited bench observation, no full HIL/oscilloscope validation
 Layer: L2
 Milestone: V0
 Depends on: H4, P3, C1, O3
@@ -14,7 +15,8 @@ runtime request when the build had not compiled that protocol in.
 
 `main/rx` owns provider selection, the iNav-shaped `rxRuntimeConfig_t` and the
 conversion of wire values to microseconds. It does not own any protocol
-parser: CRSF, IBUS and SBUS decoding stay in their protocol or driver modules.
+parser: CRSF, IBUS, SBUS and JETIEXBUS decoding stay in their protocol or driver
+modules.
 There is no driver vtable: `serialRxInit()` switches on the provider and the
 provider init installs `rcReadRawFn` / `rcFrameStatusFn` / `rcProcessFrameFn`
 on that instance's runtime (iNav 7.1.0-RC1 `src/main/rx/rx.c:183-265`).
@@ -35,12 +37,14 @@ on that instance's runtime (iNav 7.1.0-RC1 `src/main/rx/rx.c:183-265`).
 - Keep the canonical AERT order on channel indices 0..3 and map auxiliary
   index `N` onto channel `NON_AUX_CHANNEL_COUNT + N`.
 
-The pump rate is not uniform. `rxProcess()` is called from the 100 Hz `control`
-slot (`main/fc_main.c`), and that call is what drains every open instance's
-UART and refreshes the snapshot. `rxServiceIbus()` is a separate conditional
-1 kHz task (scheduler slot `rx-ibus`, registered at boot only when an IBUS RX
-port is active) that polls the IBUS slave decoder and the IBUS telemetry
-output.
+The pump rate is not uniform. `rxProcess()` is called from the `control` slot
+(`main/fc_main.c`), whose rate follows `looptime` (default 5000 us = 200 Hz),
+and that call is what drains every open instance's UART and refreshes the
+snapshot. `rxServiceIbus()` is a separate conditional 1 kHz task (scheduler
+slot `rx-ibus`/`ibus-telemetry`, registered at boot only when an IBUS RX or
+telemetry port is active) that polls the IBUS slave decoder and telemetry
+output. `rxServiceJeti()`/`jetiTelemProcess()` run in the conditional 500 Hz
+`rx-jeti` task when `JETIEXBUS` is the boot receiver provider.
 
 ## 3. Interface
 
@@ -48,7 +52,7 @@ output.
 
 | Type | Members | Meaning |
 |---|---|---|
-| `rxProvider_e` | `RX_PROVIDER_NONE`, `RX_PROVIDER_CRSF`, `RX_PROVIDER_IBUS`, `RX_PROVIDER_SBUS` | runtime provider id |
+| `rxProvider_e` | `RX_PROVIDER_NONE`, `RX_PROVIDER_CRSF`, `RX_PROVIDER_IBUS`, `RX_PROVIDER_SBUS`, `RX_PROVIDER_JETIEXBUS` | runtime provider id |
 | `rxConfig_t` | `provider`, `uartPort`, `baud`, `invertRx`, `invertSupported`, `failsafeChannel`, `failsafeMinUs`, `failsafeMaxUs` | resolved per-instance configuration |
 | `rxRuntimeConfig_t` | `channelCount`, `rxSignalTimeoutMs`, `rcReadRawFn`, `rcFrameStatusFn`, `rcProcessFrameFn`, `rcGetLinkQualityFn`, `instanceIndex`, `provider`, `uartPort`, `baud`, `frameData` | per-instance runtime (iNav 7.1.0-RC1 `rx.h:167-180` plus the fork's `protocolInstanceIndex`) |
 | `rxRuntimeState_t` | `provider`, `uartPort`, `baud`, `channelCount`, `valid`, `lastUpdateMs`, `linkQuality`, `activeInstance` | summary of the published snapshot |
@@ -103,21 +107,22 @@ channel 4.
 Every driver is linked into the image. Selection happens only when
 `rxApplyConfig()` runs, from the resolved `portConfig_t`. There is no
 compile-time capability gating: a build that never used IBUS still accepts an
-IBUS request at runtime, and the same holds for CRSF and SBUS.
+IBUS request at runtime, and the same holds for CRSF, SBUS and JETIEXBUS
+(subject to the single-instance/back-end restrictions in §4.3).
 
 `rxApplyConfig()` rules:
 
 | Input | Result |
 |---|---|
 | `NULL` view | compiled TARGET binding is installed; returns true |
-| CRSF, IBUS or SBUS on any valid virtual UART id 0..2 | provider selected; returns true. Acceptance is provider-independent; runtime open decides availability |
+| CRSF, IBUS, SBUS or JETIEXBUS on any valid virtual UART id 0..2 | provider selected; returns true. Acceptance is provider-independent; runtime open decides availability |
 | unknown provider enum | rejected, previous view kept, returns false |
 | virtual UART id `>= PORT_CONFIG_PORT_COUNT` (0..2 valid) | rejected, previous view kept, returns false |
 | SBUS with `invertRx == true` | rejected, previous view kept, returns false |
 | `receiver2Type != 0` and a second `FUNCTION_RX_SERIAL` port | back-up instance added; returns true |
 | `receiver2Type != 0` but only one RX port | single-RX behaviour; returns true |
 | `receiver2Type == 0` | single-RX behaviour even when two RX ports exist |
-| back-up provider or port invalid | logged, back-up dropped, primary kept; returns true |
+| back-up provider or port invalid | logged, back-up dropped, primary kept; returns true. `JETIEXBUS` is rejected as RX2 and keeps single RX |
 
 Falling back to the previous view keeps a corrupted parameter blob from leaving
 the vehicle without a receiver.
@@ -134,6 +139,7 @@ Provider wire formats:
 | CRSF | 420000 | variable-length, type `0x16` carries 16 x 11-bit channels; type `0x14` carries link statistics | 8N1, non-inverted, full duplex |
 | IBUS | 115200 | 32-byte `0x20 0x40`, 14 little-endian channels plus channels 15/16 in high nibbles, 16-bit checksum | 8N1, non-inverted, half duplex at the receiver |
 | SBUS | 100000 | 25 bytes, `0x0F` sync, 16 x 11-bit channels LSB-first from byte 1, flags byte 23, footer byte 24 | 8E2, **inverted** |
+| JETIEXBUS | 125000 | `0x3E` channel frames / `0x3D` telemetry request frames, CRC16, strict `>1000 us` byte gap | 8N1, non-inverted, half-duplex at the receiver (paired Ex Telemetry) |
 
 Parser ownership:
 
@@ -164,14 +170,15 @@ line (`uart_set_line_inverse()`), and `rxInit()` opens SBUS with RX inversion
 set. `rxConfig_t.invertRx` is true for SBUS by construction; when the resolved
 port reports `invertSupported == false`, `rxApplyConfig()` rejects the view and
 logs it instead of installing a receiver that can never decode a frame. On the
-C6 both HP and LP UARTs report inversion support, so no external inverter is
-needed; the STM32 target reports no support and still needs one.
+C6 both HP and LP UARTs report inversion support, and on S3 the HP UARTs do, so
+no external inverter is needed on ESP32 targets; the retained STM32 sources
+report no support and would still need one.
 
 ### 4.2 No compile-time capability gating
 
 `main/rx` contains no `#if defined(TARGET_RC_SOURCE_*)` and no protocol
-conditionals. All three providers are always compiled and always reachable
-through the `serialRxInit()` switch. Compile-time TARGET macros only supply the
+conditionals. All providers are always compiled and always reachable through
+the `serialRxInit()` switch. Compile-time TARGET macros only supply the
 default binding that is used when the runtime view is `NULL` or rejected.
 Adding a provider is a new `case` plus its init/read/frame-status functions,
 not a new build switch.
@@ -203,8 +210,11 @@ the instance-to-UART binding is explicit.
   serial path idle. `receiver2_type` must be non-zero and a second RX port must
   exist; otherwise behaviour is unchanged single-RX.
 - Each instance has its own `rxRuntimeConfig_t`, `multi_rx_data_t` and static
-  protocol data. CRSF and S.BUS therefore decode the same protocol
-  independently on two ports.
+  protocol data. CRSF, S.BUS and IBUS decode independently on two ports; the
+  iBUS path keeps `ibusSlaveState_t` inside its per-instance `rx_ibus_data_t`.
+  The legacy contextless iBUS compatibility API still binds one default context
+  to `TARGET_IBUS_SLAVE_PORT` for the bridge and old tests; it is not the RX
+  instance state.
 - `rxUpdateCheck()` polls both instances. Selection walks instances by index;
   a valid higher-priority instance always wins. A lower-priority instance may
   only take over after the selected instance has been silent for 200 ms
@@ -226,15 +236,17 @@ the instance-to-UART binding is explicit.
 
 Limitations:
 
-- iBUS shares the single static `ibus_slave.c` decoder and the compile-time
-  `TARGET_IBUS_SLAVE_PORT`; two iBUS instances cannot hold independent state.
-  CRSF and S.BUS are the demonstrated same-protocol pairs.
+- `JETIEXBUS` is single-instance only: a `serialrx_provider_rx2=JETIEXBUS`
+  backup is rejected by the back-up validation path and the firmware keeps
+  single RX. JETI parser/telemetry state is not a dual-RX backend.
 - `receiver2_type` values 2 (MSP) and 3 (SIM) are not separate backends here.
   Any non-zero value enables the serial back-up, as required by r73.
 - `receiver_type` values 2 (MSP) and 3 (SIM) are not separate backends here.
   Only `SERIAL` opens the serial receiver; `NONE`, `MSP` and `SIM` keep the
   primary serial instance idle rather than silently treating it as `SERIAL`.
-- Host-only: no HIL, no oscilloscope and no real dual-receiver bench run.
+- No full HIL, oscilloscope or dual-receiver hardware validation exists. A
+  2026-11-22 bench report observed UART0=iBUS + UART1=CRSF failover, but that
+  is an observation, not a comprehensive bench matrix.
 
 ## 5. Error handling
 
@@ -264,7 +276,7 @@ Limitations:
 | Item | Value |
 |---|---|
 | Heap | none; all state is static |
-| RAM | 40 B published snapshot, 16 B runtime summary, one `rxConfig_t` per enabled instance (≈16 B each), one 20 B `multi_rx_data_t` per instance, one `rxRuntimeConfig_t` per instance (≈48 B each). Protocol state is static: two `crsfParser_t`, two 25 B SBUS assembly buffers and two 32 B decoded buffers, and the single shared iBUS decoder |
+| RAM | 40 B published snapshot, 16 B runtime summary, one `rxConfig_t` per enabled instance, one `multi_rx_data_t` per instance, one `rxRuntimeConfig_t` per instance, plus per-instance protocol state. Protocol state is static: two CRSF parsers, two SBUS assembly/decoded buffers, and one `ibusSlaveState_t` per IBUS RX instance; exact struct sizes follow the current headers |
 | Cycles | O(bytes available) per instance per `rxProcess()`; one linear pass per byte, no per-byte allocation, at most two instances |
 | Blocking | `rxProcess()` reads with a zero timeout and never waits |
 
@@ -276,7 +288,8 @@ Host test binaries (registered in `test/CMakeLists.txt`):
 |---|---|
 | `test_rx` | runtime provider acceptance on ports 0, 1 and 3 (LP), rejection paths, CRSF 16-channel unpack, CRSF link statistics, channel clamp, runtime provider switch, aux base index, two CRSF instances bound by ascending port, takeover/return and 200 ms anti-flap, `receiver2_type` gating, missing second port, back-up provider rate/frame, invalid back-up provider, inert default failsafe window |
 | `test_rx_sbus` | 11-bit unpack, all accepted footers, failsafe flag, frame-lost flag, bad footer, leading noise, inverted-request rejection, two independent S.BUS decoders with takeover/return |
-| `test_rx_ibus` | microsecond clamp, fragmented frame reassembly, checksum error keeps the previous frame, initial state with 16 channels |
+| `test_rx_ibus` | microsecond clamp, fragmented frame reassembly, checksum error keeps the previous frame, initial state with 16 channels, two IBUS instances keeping independent channels |
+| `test_rx_jeti` | JETIEXBUS frame/request decode, CRC/gap boundaries, single-instance RX2 rejection |
 
 Failing-input cases that must be rejected or must leave the previous snapshot:
 
@@ -330,9 +343,12 @@ indirectly by the leading-noise test.
   after another 200 ms proves neither instance was reset.
 - Two S.BUS instances decode 1000 us and 2000 us frames on separate ports and
   swap the published snapshot on takeover/return.
-- Not yet covered: any HIL or oscilloscope run of the two-instance path, the
-  iBUS shared-decoder limitation, the (absent) failsafe min/max window settings,
-  and the CRSF bad-CRC drop at the rx layer. These remain bench/follow-up items.
+- Two IBUS instances keep independent channels (`test_rx_ibus`).
+- Failsafe channel/window parameters (`failsafe_channel`, `failsafe_min`,
+  `failsafe_max` and the `_rx2` twins) are present in the parameter/PG surface;
+  default 0/0/0 leaves the window inert (host tests cover the inert default).
+- Not yet covered: a full HIL or oscilloscope run of the two-instance path and
+  the CRSF bad-CRC drop at the rx layer. These remain bench/follow-up items.
 
 ## 9. Open questions
 

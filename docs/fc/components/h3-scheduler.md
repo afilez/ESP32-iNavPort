@@ -1,6 +1,6 @@
 # H3 — Scheduler and Monotonic Time
 
-Status: implemented; current contract
+Status: implemented; current contract (task map rechecked against `main/fc_main.c` on 2026-12-29)
 Layer: L1
 Milestone: V0
 Depends on: B1
@@ -115,29 +115,33 @@ Provenance:
   separate 100 Hz `serial` task (`fc_tasks.c:488-493`).
 - Overrun means `lastRunUs > periodUs`; it is counted, not corrected.
 
-### 4.1 Current task map (`FC_C6_GY87`, 2026-11-18)
+### 4.1 Current task map (`FC_C6_GY87`, rechecked 2026-12-29)
 
 | Task | Rate | Priority | Contents |
 |---|---:|---|---|
 | `imu` | 250 Hz | REALTIME (18) | IMU read, `imuPoll()`, `attitudeUpdate()` |
 | `sensor-slow` | 50 Hz | MEDIUM (3) | barometer state machine (start 10 Hz), compass sample 50 Hz |
 | `nav` | 100 Hz | REALTIME (18) | GNSS fix fetch, wind estimator, landing detector, `navUpdate`, altitude target, launch output, `altitudeUpdate`, fixed-wing altitude/pitch/throttle block, `controlSetNavSetpoint` |
-| `control` | 100 Hz | REALTIME (18) | RX pump, failsafe, modes, `controlProcess`, servo/motor outputs, SBUS |
+| `control` | configured `looptime` (default 5000 us = 200 Hz; 1 kHz ceiling) | REALTIME (18) | RX pump, failsafe, modes, `controlProcess`, servo/motor outputs, SBUS |
 | `servo-trim` | 10 Hz | LOW (1) | `processServoAutotrim(100 ms)`; its own update interval is 500 ms. Early-outs unless `FEATURE_FW_AUTOTRIM` or `BOXSERVOAUTOTRIM` needs it (or a trim save is pending) |
 | `serial` | 100 Hz | LOW (1) | `mspSerialProcess()` then `consoleProcess()`: MSP, CLI, console |
 | `battery` | 50 Hz | MEDIUM (3) | voltage / current |
 | `telemetry` | 100 Hz | IDLE (0) | CRSF/ESC telemetry schedulers |
-| `rx-ibus` | 1000 Hz (IBUS RX port only) | HIGH (5) | `rxServiceIbus()` poll |
+| `rx-ibus` | 1000 Hz (IBUS RX port only; mutually exclusive with `ibus-telemetry`) | HIGH (5) | `rxServiceIbus()` poll |
+| `ibus-telemetry` | 1000 Hz (standalone IBUS telemetry only) | HIGH (5) | same `rxIbusSlot` service under telemetry role |
 | `ibus-master` | 1000 Hz (IBUS master port only) | MEDIUM (3) | accessory IBUS sensor chain master |
+| `rx-jeti` | 500 Hz (JETIEXBUS RX provider only) | HIGH (5) | `rxServiceJeti()` + `jetiTelemProcess()` |
 | `housekeeping` | 10 Hz | HIGH (5) | GNSS parse/UBX, HIL barometer feed, feature config, LED, boot record, reset request, deferred I2C scan |
 
 The sensor bucket is split into `imu` (IMU + attitude) and `sensor-slow`
 (baro/mag); MSP no longer runs in the control slot, and servo autotrim runs in
 its own 10 Hz `servo-trim` task. The navigation/altitude/landing block runs in
-its own 100 Hz `nav` task, registered before `control`: both are REALTIME with
-the same period, and `selectNextTask()` keeps the first task with the earliest
-deadline, so `nav` runs first in the tick. The control rate stays at 100 Hz.
-Registration and priorities are in `main/fc_main.c`; measured cost is in
+its own 100 Hz `nav` task, registered before `control`; both are REALTIME and
+`selectNextTask()` keeps the first task with the earliest deadline, so `nav`
+runs first in the tick. The control period is bound at boot from `looptime`
+(default 5000 us = 200 Hz); the scheduler's highest registered rate (1 kHz when
+an IBUS service is active) caps it. Registration and priorities are in
+`main/fc_main.c`; historical 100 Hz measurements are in
 `docs/fc/task-scheduling-remediation.md`.
 
 ## 5. Error handling
@@ -168,12 +172,14 @@ Registration and priorities are in `main/fc_main.c`; measured cost is in
 
 ## 8. Acceptance evidence
 
-Host tests above plus the current bench `tasks` output captured on 2026-11-18
-on the `-O2` image 651200 B (S3 605728 B): `System load:
-56%`, `control` 12.6–12.9% in three windows with zero control overruns, `nav`
-9.4–9.5% with zero overruns, `rx-ibus` 4.8–5.1% with 2 cumulative overruns,
-`sched_periodic` stack free 4648–6004 B, `control late ticks` 0. This is §8.2
-below and meets the < 15% target.
+Host tests above plus a **historical** bench `tasks` capture from 2026-11-18
+on the `-O2` image 651200 B (S3 605728 B), when control ran at 100 Hz: `System
+load: 56%`, `control` 12.6–12.9% in three windows with zero control overruns,
+`nav` 9.4–9.5% with zero overruns, `rx-ibus` 4.8–5.1% with 2 cumulative
+overruns, `sched_periodic` stack free 4648–6004 B, `control late ticks` 0. This
+is §8.2 below. **The current default is 200 Hz (`looptime=5000 us`), with no
+200 Hz bench capture recorded here; do not treat these historical measurements
+as current load facts.**
 
 The earlier captures are **historical `-Og` records**, not the current image:
 the pre-nav-rate capture (10 Hz nav) read `System load: 48%`, `control` 14.7% /
@@ -204,7 +210,7 @@ target is not met on this historical `-Og` image.** The nav-rate behaviour
 change is flashed but not HIL- or flight-verified. Record:
 `docs/fc/evidence/port/2026-11-18-nav-rate.md`.
 
-### 8.2 Current O2 capture
+### 8.2 Historical O2 capture (100 Hz control, 2026-11-18)
 
 Same board, `/dev/ttyACM0`, image 651200 B, flashed 2026-11-18,
 application `-O2` (`CONFIG_COMPILER_OPTIMIZATION_PERF=y`), bootloader `-Os`,
@@ -236,4 +242,4 @@ reported 31. Record: `docs/fc/evidence/ESP32S3/bringup/p02-flash-240.md`.
 
 | # | Question | Default |
 |---|---|---|
-| 1 | Raise the control rate to 250–400 Hz | No: deferred and not authorised; the 100 Hz control slot cost 12.6–12.9% on the current O2 image (§8.2), 14.7–14.8% in the historical pre-nav-rate `-Og` capture (10 Hz nav) and 15.3–15.5% on the historical `-Og` 100 Hz-nav image (§8.1); historical 17.5% before the autotrim move; see `docs/fc/task-scheduling-remediation.md` §5-§6) |
+| 1 | Control rate | Resolved 2026-12-01: follows `looptime` at boot, default 5000 us = 200 Hz, bounded by the 1 kHz scheduler ceiling. The 12.6–12.9% / 15.3–15.5% figures are historical 100 Hz captures (§8.2/§8.1); current 200 Hz load requires a new bench capture. See `docs/fc/task-scheduling-remediation.md` |

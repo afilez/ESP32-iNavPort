@@ -1,24 +1,26 @@
 # B1 — Target Binding
 
-Status: implemented; HIL verified
+Status: implemented; current target binding summary (historical V0/PWM-slot
+sections marked below)
 Layer: L0
 Milestone: V0
 Depends on: none
 
 ## 1. Purpose
 
-Make `FC_C6_GY87` exist as a build-time target: a Kconfig choice, a macro block,
-a platform mapping, and CMake conditions. No runtime code.
+Record the build-time TARGET bindings selected by `TARGET_INSTANCE`:
+`FC_C6_GY87` and `FC_C6_NOGYRO` on ESP32-C6, and `FC_S3_GY87` on ESP32-S3.
+A TARGET defines pins, default port bindings, baud rates, arm/throttle
+configuration and output candidates; no runtime code is added by the binding.
 
 ## 2. Responsibilities
 
-- Add `TARGET_FC_C6_GY87` to the `TARGET_INSTANCE` choice.
-- Define the target macro block: ports, pins, baud rates, PWM, ARM channel,
-  throttle channel, failsafe delay.
-- Map `CONFIG_TARGET_FC_C6_GY87` to `TARGET_ESP32C6` in `platform_def.h`.
-- Add the target to the ESP32-C6 platform condition and source list in
+- Add the target to the `TARGET_INSTANCE` choice and `platform_def.h` mapping.
+- Define the target macro block: ports, pins, baud rates, PWM candidates, ARM
+  channel and throttle channel.
+- Add the target to the matching ESP-IDF platform condition/source list in
   `main/CMakeLists.txt`.
-- Keep `FC_C6_GY87` selectable alongside `FC_S3_GY87`.
+- Keep all three targets selectable: `FC_C6_GY87`, `FC_C6_NOGYRO`, `FC_S3_GY87`.
 
 ## 3. Interface
 
@@ -85,7 +87,15 @@ This component exposes macros only.
 #define TARGET_PWM_CHANNEL_MAP  { 1, 2, 3, 4, 6, 7, 8, 9, 10 }
 ```
 
-C6 uses GPIO0/1 for ADC and GPIO6/7 for UART1 because GPIO7 is not ADC-capable. GPIO0/1/6/7 remain default PWM candidates and yield to active ADC/UART1 requests.
+The current `FC_C6_GY87.h` also enables the candidate S output model:
+`TARGET_OUTPUT_MODEL_CANDIDATE_S 1`, `TARGET_OUTPUT_CANDIDATE_COUNT 12`,
+`TARGET_OUTPUT_CANDIDATES` for S1..S12 (GPIO20,19,18,14,9,0,1,8,4,5,6,7) and
+`TARGET_MOTOR_PWM_HZ 400`. `TARGET_OUTPUT_SLOTS` above is retained as the
+legacy frozen table, not the active mapping. `FC_C6_NOGYRO` defines 14
+candidates with a 12-active-channel cap; `FC_S3_GY87` defines 7 candidates.
+The TARGET headers in `main/targets/` are authoritative for exact values.
+
+C6 uses GPIO0/1 for ADC and GPIO6/7 for UART1 because GPIO7 is not ADC-capable. GPIO0/1/6/7 remain default PWM candidates and yield to active ADC/UART1 requests. Mapping-related changes take effect after reboot; runtime remapping is removed.
 
 The pulse range (`TARGET_PWM_MIN_US` / `TARGET_PWM_MAX_US`), the arm threshold
 and the ESC zero (`TARGET_ARM_CHANNEL`, `TARGET_ARM_THRESHOLD_US`,
@@ -134,10 +144,10 @@ FC_C6_GY87 pin budget:
 | UART1 (GNSS) | 6 / 7 | TX / RX header |
 | ADC battery monitor | 0 / 1 | ADC input 1/2, ADC1_CH0/CH1 |
 | LP UART (MSP airspeed) | 5 (TX) / 4 (RX) | GPIO5 TX claimed by `TARGET_LP_UART_TX_ENABLE = 1`; GPIO4 RX |
-| Output slots 0..8 | 20 / 19 / 18 / 14 / 9 / 0 / 1 / 6 / 7 | GPIO20 motor, remaining slots servo; 0/1/6/7 are shared candidates |
-| I2C0 (GY-87) | 3 (SDA) / 2 (SCL) | header |
-| Reserved board functions | 8 / 15 / 13 | WS2812 DIN, status LED, USB D+ |
-| BOOT strapping | 9 | output slot 3 after boot; strapping only applies at reset |
+| Candidate S1..S12 | 20 / 19 / 18 / 14 / 9 / 0 / 1 / 8 / 4 / 5 / 6 / 7 | S5=GPIO9 BOOT, S6/S7=ADC, S8=WS2812, S9..S12=logical UART3/2; 12 active PWM cap |
+| I2C0 (GY-87) | 3 (SDA) / 2 (SCL) | header; statically excluded from S candidates |
+| Reserved board functions | 15 / 13 | status LED (statically excluded), USB D+ |
+| BOOT strapping | 9 | S5 after boot; strapping only applies at reset |
 | Remaining free header pins | — | every 20-pin header GPIO is assigned |
 
 ## 4. Behaviour
@@ -225,6 +235,8 @@ target's third HP UART on S3; there is no fourth runtime port.
 | Target | virtual port 0 | virtual port 1 | virtual port 2 | provider | serialrx_uart |
 |---|---|---|---|---|---|
 | `FC_C6_GY87` | SERIAL_RX/CRSF 420000 | GNSS 9600 | MSP 115200 | CRSF | 0 |
+| `FC_C6_NOGYRO` | SERIAL_RX/SBUS 100000 (simplex RX) | NONE | NONE | SBUS | 0 |
+| `FC_S3_GY87` | SERIAL_RX/CRSF 420000 | GNSS 9600 | MSP 115200 | CRSF | 0 |
 
 Derivation rules:
 
@@ -259,9 +271,10 @@ live table, validates the whole table atomically and writes the legacy
 `serial_port_N_function` / `serial_port_N_baud` parameters as read-only mirrors.
 Virtual port 2 (the C6 LP UART) is an ordinary runtime row with MSP/115200 as its factory default. Baud rates come only from iNav `baudRates[]`
 (`src/main/io/serial.c:104-105`); CRSF/SBUS use the provider-fixed rates
-420000/100000, IBUS 115200. `serial` CLI edits RAM only; `save` persists.
-Storage v31 appends the serial block after the LED block
-(`docs/fc/components/c2-storage.md`).
+420000/100000, IBUS 115200, JETIEXBUS 125000. `serial` CLI edits RAM only;
+`save` persists. The serial block's historical v31 introduction is recorded in
+`docs/fc/components/c2-storage.md`; the current storage version is 39 and only
+the exact current blob is accepted.
 
 ## Runtime pin-resource reclaim (r69)
 
@@ -271,15 +284,18 @@ the PWM-pool computation. It is a project-shaped adapter of iNav's IO ownership
 `TIM_USE_PWM`/`TIM_USE_SERVO` flags in `src/main/drivers/timer.h`), not an iNav
 public type.
 
-**Retired for this target.** `PIN_RESOURCE_TABLE_AVAILABLE` is 0 in
-`main/config/port_config.c`, so `targetPinResources()` returns NULL for
-`FC_C6_GY87`; the live pool is the build-time `TARGET_OUTPUT_SLOTS` list and the
-`resource` CLI rebuilds its listing from the TARGET bindings plus the live
-`serialConfig`/beeper state. The ownership table, the reclaim priority and the
-candidate counts below are the design record of the table model from the
-5-output layout; they are not the current binding (current pins are in §3.2).
+**Superseded by the candidate S output model (2026-12-27).** All current
+TARGETs set `TARGET_OUTPUT_MODEL_CANDIDATE_S=1`; the active pool is resolved at
+boot by `outputModelBootResolve()` from the TARGET candidate table plus the
+active serial/ADC/LED/mixer claims and is frozen for the power cycle.
+`TARGET_OUTPUT_SLOTS` is retained as the legacy frozen table; it is not the
+active mapping on these TARGETs. The ownership table, reclaim priority and
+9-slot counts below are historical design records from the pre-candidate
+model, not current behavior. Current mapping authority is
+`docs/fc/candidate-output-model-design.md`; `resource output`/MSP output
+mapping report the boot-resolved plan.
 
-The table and counts below record the current pin-resource-table model.
+Historical pin-resource-table model:
 
 | Pin | Owner | Reclaimable as PWM |
 |---|---|---|
@@ -351,18 +367,19 @@ Ownership rules:
 - `feature_beeper` off (or `beeper_pin` 255) claims nothing. On with a pin
   claims that pin; the pin must not be owned by an active UART/I2C/WS2812/
   status LED resource.
-- Both changes are applied at boot and at save (`storageSave*` calls the
-  feature owner), never live while armed. `featureConfigService()` restores the
-  parameters to the applied state while armed so a `set` cannot take effect;
-  a disarmed `save` recomputes the pool through `rcOutputReconfigurePwm()`.
+- Mapping-affecting feature changes are applied at boot/reboot; `feature` CLI
+  and MSP write the config view, armed writes are rejected, and mapping-related
+  changes take effect after reboot. `rcOutputReconfigurePwm()` is now a
+  false-returning compatibility stub (runtime remapping removed).
 - `feature_status_led` is independent of `led_enable` / `feature_led_strip`;
   the LED strip block keeps its own path. Since H1 the runtime state indicator
   is the plain-GPIO status LED on GPIO15, not a WS2812 pixel (see
-  `h6-ws2812-status-led.md`).
+  `h6-ws2812-status-led.md`). On candidate TARGETs GPIO8/LED strip claims
+  participate in the boot plan, not a live remap.
 
-CLI/MSP expose the state through the existing parameter surface
-(`set feature_beeper`, `set beeper_pin`, `set feature_status_led`, and
-`MSP2_COMMON_SETTING`); there is no `feature` CLI command. Tests:
-`test_features` (defaults, armed rejection, unbound beeper error, beeper pin
-ownership, GPIO15 reclaim), `test_storage` (v31 block), `test_param*` (types/defaults/enums) and
+CLI/MSP expose the state through the parameter surface (`set feature_beeper`,
+`set beeper_pin`, `set feature_status_led`), the `feature` command and
+`MSP2_COMMON_SETTING`. Tests: `test_features` (defaults, armed rejection,
+unbound beeper error, beeper pin ownership, GPIO15 reclaim), `test_storage`
+(current storage version 39), `test_param*` (types/defaults/enums) and
 `test_msp_fc` (PG 19 ownership/ranges). Host tests only; HIL pending.

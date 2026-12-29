@@ -111,7 +111,7 @@ unity (range 1..32767).
   no separate persisted flag exists.
 - The iNav completion beep is omitted because this project has no beeper
   subsystem (the same omission as battery beeps).
-- `calibProcess` runs in the 100 Hz `control` slot, not in the 250 Hz `imu` slot.
+- `calibProcess` runs in the `control` slot (configured `looptime`, default 200 Hz), not in the 250 Hz `imu` slot.
 - `calibSetAccelCalibration()` validates both arrays against the C1 ranges
   (offset +-2048, scale 1..32767) before changing anything. On success it sets
   the live `calibResult_t`, keeps `CALIB_VALID_ACCEL` and writes the

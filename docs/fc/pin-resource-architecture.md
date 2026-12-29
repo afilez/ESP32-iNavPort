@@ -1,7 +1,10 @@
 # Pin Resource Architecture — Capability, Request, Allocation
 
-Status: Stage A+B contract plus Stage C/D implementation notes and Stage E
-fixed-slot PWM output. Defines the resource model and the split between pin
+Status: Stage A+B contract plus Stage C/D implementation notes and historical
+Stage E fixed-slot PWM output. **Current output allocation is the candidate S
+model** (`docs/fc/candidate-output-model-design.md`, 2026-12-27); the fixed-slot
+statements below describe the earlier model unless explicitly referring to the
+legacy `TARGET_OUTPUT_SLOTS` fallback. Defines the resource model and the split between pin
 capability and the default request; Stage C implements the priority allocator,
 Stage D wires it into the UART and PWM consumers, and Stage E removes the
 compacted PWM pin pool in favour of fixed output slots. Applies to the ESP32-C6

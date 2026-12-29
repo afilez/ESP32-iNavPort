@@ -224,7 +224,7 @@ MANUAL even if an unused slot is later given a range without an attitude box.
 |---|---|
 | RAM | 40 conditions (120 bytes) + operator + mask |
 | Flash | 15 name/id rows, one evaluation loop |
-| CPU | O(40) comparisons per 100 Hz control tick |
+| CPU | O(40) comparisons per control-slot tick (configured `looptime`, default 200 Hz) |
 
 No allocation, no floating point.
 

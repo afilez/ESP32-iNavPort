@@ -1,6 +1,6 @@
 # O5 — Control Service
 
-Status: implemented; current contract
+Status: implemented; current contract (control rate follows `looptime`, verified 2026-12-29)
 Layer: L3
 Milestone: V4
 Depends on: O1, O2, O3, M4
@@ -36,8 +36,9 @@ it; the type and its enumerator values are not claimed as iNav-derived.
 
 ## 1. Purpose
 
-Run the control loop at 100 Hz: rate PID, angle cascade, mode selection, and
-hand the result to the single output layer.
+Run the control loop in the `control` scheduler slot at the configured
+`looptime` (default 5000 us = 200 Hz; 1 kHz ceiling): rate PID, angle cascade,
+mode selection, and hand the result to the single output layer.
 
 ## 2. Responsibilities
 
@@ -65,19 +66,20 @@ typedef struct {
 bool controlInit(void);
 void controlProcess(const rcChannels_t *rc,
                     const attitudeSnapshot_t *attitude,
-                    uint32_t dtUs);          /* 100 Hz slot; nominal period */
+                    uint32_t dtUs);          /* control slot; nominal period from looptime */
 void controlSetMode(outputMode_t mode);
 outputMode_t controlGetMode(void);
 ```
 
-The 100 Hz slot supplies the RC frame and the M4 attitude snapshot; `rc` or
+The `control` slot supplies the RC frame and the M4 attitude snapshot; `rc` or
 `attitude` may be NULL, and the O4 service is consulted through its public
-phase/control queries. The control slot calls
-`controlProcess(rc, attitude, FC_CONTROL_PERIOD_US)`: the
-control law always sees the nominal 10 ms period, so tick jitter cannot change
-the gains or recompute the servo filters. The measured interval is used only to
-count late ticks (`dtUs > 1.5 × FC_CONTROL_PERIOD_US`); it is not forwarded to
-the PID.
+phase/control queries. The slot calls
+`controlProcess(rc, attitude, s_controlPeriodUs)`, where `s_controlPeriodUs`
+is derived at boot from `looptime` (default 5000 us = 200 Hz; clamped to the
+1 kHz scheduler ceiling and 9000 us). The control law always sees that nominal
+period, so tick jitter cannot change the gains or recompute the servo filters.
+The measured interval is used only to count late ticks (`dtUs > 1.5 ×
+s_controlPeriodUs`); it is not forwarded to the PID.
 
 ### 3.1 Numeric ranges
 
@@ -88,7 +90,7 @@ the PID.
 | `yawRateDps` | `q16_t`, Q16.16 dps | -100 | 100 | 1.5e-5 dps | Clamped to `yaw_rate_limit` |
 | `axis[3]` throttle | `q15_t`, normalized | 0 | 32767 | 3.1e-5 | Negative values clamped to 0; the mixer clamps above 1.0 |
 | `dtUs` | `uint32`, us | 0 | 4294967295 | 1 us | PID clamps 0 to "hold" and >100000 us to 100 ms |
-| `controlProcess` period | 10 ms nominal | 10 | 10 | 1 ms | Overrun is a §6 budget violation; the call never blocks |
+| `controlProcess` period | `looptime` (default 5000 us = 200 Hz) | 1000 us (1 kHz ceiling) | 9000 us | 1 us | Overrun is a §6 budget violation; the call never blocks |
 
 ## 4. Behaviour
 
@@ -139,9 +141,9 @@ the PID.
 
 | Item | Value |
 |---|---|
-| CPU at 100 Hz | < 5% |
+| CPU | budget measured per control slot; historical 100 Hz capture 12.6–12.9% (`h3-scheduler.md` §8.2), no current 200 Hz capture |
 | RAM | 3 PID instances < 128 B |
-| Deadline | 10 ms |
+| Deadline | configured control period (default 5 ms at 200 Hz) |
 
 ## 7. Tests
 

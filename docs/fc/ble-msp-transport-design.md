@@ -1,7 +1,8 @@
 # BLE 串口桥 — 设计（VCP 型 serial port）
 
 Status: **Stage 1 implemented; C6 board-validated (Android + Windows + iPhone).** 阶段 1 已落地：
-CraftName 持久化（storage v34）、BLE 3 分钟连接窗口、`SERIAL_PORT_BLE`、
+CraftName 持久化（阶段 1 时为 storage v34；当前 storage 版本为 39，见
+`docs/fc/components/c2-storage.md`）、BLE 3 分钟连接窗口、`SERIAL_PORT_BLE`、
 CC2541 + Nordic NUS GATT 均已在工作树实现；`FC_C6_GY87` 与 `FC_S3_GY87` 均构建通过。
 `FC_C6_GY87` 已上板验证：Android SpeedyBee、Windows 11 26H2 / Intel AX210 与
 iPhone SpeedyBee 均能建链并完成 GATT 订阅；S3 板级仍待验证。Windows 中心端要求

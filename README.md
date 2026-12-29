@@ -23,8 +23,10 @@ selector and they are not part of the ESP-IDF build.
 ## Hardware
 
 Board on the bench: **ESP32-C6FH4** (QFN32), single HP RISC-V core + LP core,
-160 MHz, 4 MiB in-package flash, 512 KiB HP SRAM + 16 KiB LP SRAM. See
-`AGENTS.md` §HARDWARE LIMITS for the measured SRAM/MMU/serial-port limits.
+160 MHz, **no FPU**, 4 MiB in-package flash, 512 KiB HP SRAM + 16 KiB LP SRAM.
+The shared control/attitude/navigation core uses fixed-point arithmetic on the
+C6. See `AGENTS.md` §HARDWARE LIMITS for the measured SRAM/MMU/serial-port
+limits.
 
 The full 4 MiB flash is used by a single custom, no-OTA partition table
 (`partitions.csv`): NVS 64 KiB at `0x9000`, `phy_init` 4 KiB at `0x19000`, and
@@ -34,50 +36,72 @@ one factory app partition of `0x3E0000` (3.875 MiB) at `0x20000`. There is no
 
 ### `FC_C6_GY87` pin and port assignment
 
-| Link | Protocol | Pins | Direction |
-|---|---|---|---|
-| UART0 | Receiver CRSF | TX GPIO16, RX GPIO17 | full duplex, 420000 |
-| UART1 | GNSS | TX GPIO6, RX GPIO7 | full duplex, 9600 |
-| ADC | Battery voltage/current | ADC input 1 GPIO0, input 2 GPIO1 | ADC1_CH0/CH1, 12-bit, 12 dB |
-| LP UART | MSP airspeed sensor | TX GPIO5, RX GPIO4 | full duplex, 115200 |
-| I2C | GY-87 IMU / baro / compass | SCL GPIO2, SDA GPIO3 | 400 kHz |
-| PWM candidates 0..8 | Actuator output | GPIO20, 19, 18, 14, 9, 0, 1, 6, 7 | 50 Hz; 0/1/6/7 only when ADC/UART1 functions are inactive |
+Default bindings (protocols are runtime-configurable). CLI and Configurator
+use FC logical UART indices `UART1`/`UART2`/`UART3` (virtual port IDs `0/1/2`);
+the chip peripheral is listed separately.
 
-GPIO7 is not ADC-capable, so the two ADC channels use GPIO0/1 and UART1 uses
-GPIO6/7. GPIO0/1/6/7 remain default PWM candidates while their ADC/UART1
-functions are inactive.
+| Logical port / function | Chip peripheral | Default protocol / use | Pins | Mode / rate |
+|---|---|---|---|---|
+| Logical UART1 (virtual ID 0) | UART0 | Receiver CRSF | TX GPIO16, RX GPIO17 | full duplex, 420000 |
+| Logical UART2 (virtual ID 1) | UART1 | GNSS | TX GPIO6, RX GPIO7 | full duplex, 9600 |
+| Logical UART3 (virtual ID 2) | LP UART | MSP airspeed sensor | TX GPIO5, RX GPIO4 | full duplex, 115200 |
+| I2C | I2C0 | GY-87 IMU / baro / compass | SCL GPIO2, SDA GPIO3 | 400 kHz |
+| ADC | ADC1 | Battery voltage/current | logical input 1 = GPIO0 (ADC1_CH0); input 2 = GPIO1 (ADC1_CH1) | 12-bit, 12 dB |
 
-Reserved board pins: GPIO8 (WS2812 DIN), GPIO15 (status LED), GPIO13 (USB D+).
+Candidate S outputs are S1..S12 with a 12-channel active hardware PWM cap:
+S1=GPIO20, S2=GPIO19, S3=GPIO18, S4=GPIO14, S5=GPIO9 (BOOT strapping),
+S6=GPIO0 (ADC1_CH0), S7=GPIO1 (ADC1_CH1), S8=GPIO8 (WS2812 DIN),
+S9=GPIO4 (logical UART3 RX), S10=GPIO5 (logical UART3 TX),
+S11=GPIO6 (logical UART2 TX), S12=GPIO7 (logical UART2 RX).
+
+GPIO2/3 (I2C SCL/SDA) and GPIO15 (status LED) are statically excluded from the
+S pool; GPIO16/17 (logical UART1) are not candidates. GPIO13 is reserved for
+USB D+. GPIO7 is not ADC-capable, so the two ADC channels use GPIO0/1 and
+logical UART2 uses GPIO6/7. S candidates remain available only when their
+shared ADC/UART1/LED functions are inactive; the active mapping is frozen at
+boot and mapping-related changes take effect after reboot.
+
 GPIO5 is claimed by the LP UART TX pad (`TARGET_LP_UART_TX_ENABLE=1`), so the
 LP path is dual-duplex. Console output and flashing use the
-ESP32-C6 USB-Serial/JTAG port, so UART0 stays free for the receiver.
+ESP32-C6 USB-Serial/JTAG port, so the chip UART0 stays free for the receiver.
+
+Annotated S-port diagrams: [FC_C6_GY87](docs/images/C6-SuperMini-FC_C6_GY87.png),
+[FC_C6_NOGYRO](docs/images/C6-SuperMini-FC_C6_NOGYRO.png).
 
 ### `FC_S3_GY87` pin and port assignment
 
-| Link | Protocol | Pins | Direction |
-|---|---|---|---|
-| UART0 | Receiver CRSF | TX GPIO43, RX GPIO44 | full duplex, 420000 |
-| UART1 | GNSS | TX GPIO1, RX GPIO2 | full duplex, 9600 |
-| I2C | GY-87 IMU / baro / compass | SCL GPIO3, SDA GPIO4 | 400 kHz |
-| third HP UART | MSP airspeed sensor | TX GPIO5, RX GPIO6 | full duplex, 115200 |
-| PWM 0..6 | Actuator output | GPIO9, 10, 11, 12, 13, 8, 7 | 50 Hz, range configurable |
-| WS2812 | Onboard strip | GPIO48 | data |
+| Logical port / function | Chip peripheral | Default protocol / use | Pins | Mode / rate |
+|---|---|---|---|---|
+| Logical UART1 (virtual ID 0) | UART0 | Receiver CRSF | TX GPIO43, RX GPIO44 | full duplex, 420000 |
+| Logical UART2 (virtual ID 1) | UART1 | GNSS | TX GPIO1, RX GPIO2 | full duplex, 9600 |
+| Logical UART3 (virtual ID 2) | third HP UART | MSP airspeed sensor | TX GPIO5, RX GPIO6 | full duplex, 115200 |
+| I2C | I2C0 | GY-87 IMU / baro / compass | SCL GPIO3, SDA GPIO4 | 400 kHz |
+| S outputs S1..S7 | LEDC/MCPWM | Motor/servo output | GPIO9, 10, 11, 12, 13, 8, 7 | 50 Hz, range configurable |
+| WS2812 | RMT | Onboard strip | GPIO48 | data |
 
 The S3 digital-side 9-pin mapping follows
 `docs/fc/s3-platform-float-kernel-plan.md` §3.3.2. The right-side header
 GPIO8..GPIO13 supplies six of the seven PWM slots; GPIO7 is the high-index
-slot. The back-side solder pads remain reserved and are not part of this
-binding.
+slot. The board has no discrete status LED, no LP UART, and no confirmed ADC
+pin mapping (ADC defaults remain `NONE`). The back-side solder pads remain
+reserved and are not part of this binding. S3 runtime claims (image size, flash,
+240 MHz, 100 Hz, load) remain unverified until re-measured.
 
 ### `FC_C6_NOGYRO` pin and port assignment
 
 20-pin SuperMini layout with no physical sensors and no I2C. UART pins are the
-same fixed pads as `FC_C6_GY87` (UART0 TX/RX GPIO16/17, UART1 TX/RX GPIO6/7,
-LP UART RX/TX GPIO4/5, ADC logical inputs GPIO0/1). Candidate S outputs are
-S1..S14 on GPIO20, 19, 18, 14, 9, 0, 1, 8, 4, 5, 6, 7, 2, 3 with a 12-channel
-active hardware PWM limit; GPIO15 (status LED) is statically excluded and
-GPIO16/17 are reserved for UART0. See `main/targets/FC_C6_NOGYRO.h` and
-`docs/fc/fc-c6-nogyro-design.md`.
+same fixed pads as `FC_C6_GY87` (logical UART1 / chip UART0 TX/RX GPIO16/17,
+logical UART2 / chip UART1 TX/RX GPIO6/7, logical UART3 / LP UART RX/TX
+GPIO4/5, ADC logical inputs GPIO0/1 with defaults `NONE`). The factory serial
+default is logical UART1 = `SERIAL_RX` with SBUS 100000 8E2 inverted (simplex
+RX, RX GPIO17 only, GPIO16 released); logical UART2/3 default to `NONE`.
+Candidate S outputs are S1..S14 on GPIO20, 19, 18, 14, 9, 0, 1, 8, 4, 5, 6, 7,
+2, 3 with a 12-channel active hardware PWM limit; S5=GPIO9 is BOOT strapping,
+S6/S7=GPIO0/1 are ADC, S8=GPIO8 is WS2812 DIN, S9..S12 are logical UART3/2,
+and S13/S14=GPIO2/3 are plain PWM because this TARGET has no I2C. GPIO15
+(status LED) is statically excluded and GPIO16/17 are reserved for logical
+UART1. See `main/targets/FC_C6_NOGYRO.h` and
+`docs/fc/candidate-output-model-design.md`.
 
 The receiver link is bound at runtime through the serial usage table: CRSF at
 420000, SBUS at 100000 8E2 with RX inversion, IBUS at 115200. The LP UART is
@@ -251,8 +275,9 @@ Post-`erase-flash` setup: re-provision the bench per
   the acceptance gate.
 - `FC_C6_NOGYRO` is wired as a build target (Kconfig, target header, tracked
   defaults, candidate output tests); board-level validation items remain
-  deferred — see `docs/fc/fc-c6-nogyro-design.md` and
-  `docs/fc/candidate-output-model-design.md`.
+  deferred — see `main/targets/FC_C6_NOGYRO.h` and
+  `docs/fc/candidate-output-model-design.md` (the older
+  `docs/fc/fc-c6-nogyro-design.md` is a superseded historical proposal).
 - `FC_S3_GY87` is wired and buildable, but old runtime claims (build size,
   flash, 240 MHz, 100 Hz, load) are unverified and must not be treated as
   facts; re-verify runtime/bench behaviour. See
@@ -261,7 +286,7 @@ Post-`erase-flash` setup: re-provision the bench per
 - BLE serial transport (`SERIAL_PORT_BLE`) Stage 1 is implemented and
   board-validated on `FC_C6_GY87`; S3 board validation is pending (see
   `docs/fc/ble-msp-transport-design.md`).
-- SBUS RX inversion relies on the ESP32-C6 HP/LP line-inversion capability.
+- SBUS RX inversion relies on the ESP32-C6 HP/LP and ESP32-S3 HP UART hardware line-inversion capability; STM32 sources are retained and not built.
 - Storage accepts only the current `STORAGE_VERSION` (see
   `main/config/storage.h`); there is no migration path for older blobs — use
   CLI `dump`/re-import per `AGENTS.md`.

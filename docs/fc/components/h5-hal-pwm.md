@@ -71,8 +71,12 @@ frame is 20000 us, so a 2500 us pulse still fits.
 
 ## 4. Behaviour
 
-- `FC_C6_GY87` uses seven outputs: GPIO20 (motor) and GPIO19/18/14/9/6/7
-  (servos). Slots 0..5 are LEDC channels 0..5; slot 6 is MCPWM channel 6.
+- The HAL exposes 12 channels: LEDC channels 0..5 and MCPWM channels 6..11.
+  Current TARGETs use the candidate S output model: `FC_C6_GY87` has 12
+  candidates (S1..S12, 12 active cap), `FC_C6_NOGYRO` has 14 candidates
+  (S1..S14, 12 active cap), and `FC_S3_GY87` has 7 candidates (S1..S7). The
+  active output count and pins come from the boot-resolved candidate plan,
+  not from a fixed seven-output list. See `docs/fc/candidate-output-model-design.md`.
 - The active range is the `minPulseUs`/`maxPulseUs` pair from the configuration;
   the HAL does not carry its own 1000..2000 constant.
 - The HAL clamps out-of-range pulses instead of rejecting them.
@@ -90,14 +94,14 @@ set is a no-op for an uninitialised channel.
 | Item | Value |
 |---|---|
 | RAM | existing static state, ~200 B |
-| Channels used | 7 of 12 |
+| Channels available | 12 (`HAL_PWM_MAX_CHANNELS`); active use is TARGET/plan-dependent |
 
 ## 7. Tests
 
-- Existing behaviour covered by scope measurement: 50 Hz at the default
-  1000..2000 us range.
+- Existing behaviour covered by scope measurement: historical GY87 7-output
+  scope capture at 50 Hz and the default 1000..2000 us range; current candidate
+  mappings are host-tested, with board/scope re-validation pending.
 - `test_rc_output` exercises the output path through `pwm_output`.
-- HIL: all seven outputs measured.
 - Contract: `halPwmInit` accepts 500/2500 and rejects 499/2501 and 500/2500
   swapped.
 - Failing input: `halPwmSetPulseUs` with 0 us or 3000 us produces the active
@@ -114,4 +118,4 @@ Scope capture on slots 0..6; existing tests green.
 
 | # | Question | Default |
 |---|---|---|
-| 1 | Whether two MCPWM generators are needed on this airframe | no, six LEDC slots plus one MCPWM slot cover the seven outputs |
+| 1 | Whether two MCPWM generators are needed on this airframe | TARGET-dependent; C6 candidate pool can use up to 12 channels (LEDC 0..5 + MCPWM 6..11) |

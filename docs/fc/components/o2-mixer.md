@@ -168,16 +168,20 @@ target's PWM capability:
 #define MIXER_USABLE_OUTPUTS(pwmChannels) mixerUsableOutputs(pwmChannels)
 ```
 
-| Target | `TARGET_PWM_CHANNELS` | Usable outputs | Rule slots per profile |
+| Target | Candidate S outputs | Active hardware cap | Rule slots per profile |
 |---|---|---|---|
-| `FC_C6_GY87` (7 output slots) | 7 | 7 | 32 |
-| no PWM HAL | undefined | 9 (legacy) | 32 |
+| `FC_C6_GY87` | 12 (S1..S12) | 12 | 32 |
+| `FC_C6_NOGYRO` | 14 (S1..S14) | 12 | 32 |
+| `FC_S3_GY87` | 7 (S1..S7) | 7 | 32 |
 
 Rules:
 
-- `mixerSetUsableOutputs(n)` fixes how many mixes are driven; the output layer
-  installs the runtime PWM count, so a 7-output target drives seven channels and
-  leaves the tail rules unused.
+- All current TARGETs use the candidate S output model; the boot-resolved
+  `outputCandidatePlan_t` determines which physical outputs are active.
+  `mixerSetUsableOutputs(n)` receives the installed servo slot count; a
+  candidate target therefore drives only its planned outputs and leaves the
+  tail rules unused. `TARGET_OUTPUT_SLOTS` is retained as the legacy frozen
+  table, not the active mapping. See `docs/fc/candidate-output-model-design.md`.
 - The tail rules are never deleted. `mixerLoadTable()` reads all 32 slots of
   the active profile, and `MSP2_INAV_SERVO_MIXER` (0x2020) reports two profiles
   of 32 rows each (384 bytes), so the mapping stays explicit.
@@ -220,8 +224,9 @@ band retains the previous direction.  Forward output maps
 Stabilization gains are halved (`mixerScale = 0.5`).  `SET_REVERSIBLE_MOTORS_FORWARD`
 forces the first pass after arming to forward, and disarmed/stopped motors use
 `3d_neutral`.  The four C1 parameters are appended at the parameter-table tail
-and mirrored by MSP_3D/MSP_SET_3D (0x007C/0x00D9); `paramVersion()` is 16 and
-`STORAGE_VERSION` is 36.
+and mirrored by MSP_3D/MSP_SET_3D (0x007C/0x00D9); `paramVersion()` was 16 and
+`STORAGE_VERSION` was 36 at that migration. Current parameter/storage versions
+are 18/39 (`c1-param-table.md`, `c2-storage.md`).
 
 ### 4.5 `throttle_idle`, `throttle_scale` and `motorstop_on_low` runtime (2026-12-25)
 

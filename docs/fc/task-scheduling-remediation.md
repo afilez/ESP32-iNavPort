@@ -1,8 +1,11 @@
 # Task scheduling and control-cost remediation
 
-Status: applied 2026-11-18. The scheduler now runs iNav-style priorities, the
-sensor bucket is split into `imu` and `sensor-slow`, and the control-slot cost
-fixes are in the tree.
+Status: applied 2026-11-18; currentness note 2026-12-29. The scheduler runs
+iNav-style priorities, the sensor bucket is split into `imu` and
+`sensor-slow`, and the control-slot cost fixes are in the tree. Since
+2026-12-01 the control rate follows `looptime` at boot (default 5000 us =
+200 Hz; 1 kHz ceiling), so the 100 Hz bench captures in this file are
+historical and do not describe current default load.
 Scope: the periodic task map, the control-slot cost, and the fixed-rate control
 policy on `FC_C6_GY87`.
 Authority: iNav 8.0.0 (`tools/reference/inav/src/main`) plus the measured
@@ -12,7 +15,8 @@ Applied summary: priorities from iNav's `cfTaskPriority_e`; the 250/50 sensor
 split; MSP in `serial`; fixed nominal control period; register-level LEDC writes
 with an unchanged-duty skip; servo autotrim moved to the 10 Hz `servo-trim`
 task; the temporary profiler removed. `nav` is now a 100 Hz REALTIME task
-registered before `control` (11 tasks). Host tests 103/103; the current `-O2`
+registered before `control` (up to 12 tasks with conditional IBUS/Jeti slots).
+Host tests 103/103 at that snapshot; the historical `-O2`
 build produces `FC_C6_GY87` 651200 B and `FC_S3_GY87` 605728 B; the bootloader
 remains `-Os`. Current O2 bench (three windows,
 §10): system load 56%, control 12.6–12.9%, zero control/nav overruns,
@@ -56,7 +60,7 @@ enforcement in iNav is the coarse arming interlock at 100% average load
 (`scheduler/scheduler.h:192`, `fc/fc_core.c:255-261`). The I2C number below is
 a measurement of this board, not a design premise.
 
-## 2. Task map as implemented (2026-11-18)
+## 2. Task map as implemented (historical 2026-11-18 capture; conditional Jeti/IBUS rows added 2026-12-29)
 
 | Task | Rate | Priority | Actual contents |
 |---|---:|---|---|
@@ -68,11 +72,15 @@ a measurement of this board, not a design premise.
 | `serial` | 100 Hz | LOW (1) | `mspSerialProcess()` then `consoleProcess()`: MSP, CLI and console, after the iNav TASK_SERIAL split (`fc_tasks.c:488-493`). |
 | `battery` | 50 Hz | MEDIUM (3) | voltage/current |
 | `telemetry` | 100 Hz | IDLE (0) | CRSF/ESC telemetry schedulers |
-| `rx-ibus` | 1 kHz (only when an IBUS serial RX port exists) | HIGH (5) | `rxServiceIbus()` poll |
+| `rx-ibus` | 1 kHz (only when an IBUS serial RX port exists) | HIGH (5) | `rxServiceIbus()` poll; mutually exclusive with `ibus-telemetry` |
+| `ibus-telemetry` | 1 kHz (standalone IBUS telemetry only) | HIGH (5) | same `rxIbusSlot` service under telemetry role |
 | `ibus-master` | 1 kHz (only when `PORT_FUNCTION_IBUS_MASTER` exists) | MEDIUM (3) | external IBUS sensor chain master |
+| `rx-jeti` | 500 Hz (only when `JETIEXBUS` is the boot receiver provider) | HIGH (5) | `rxServiceJeti()` + `jetiTelemProcess()` |
 | `housekeeping` | 10 Hz | HIGH (5) | GNSS byte parse/UBX, HIL barometer feed, `featureConfigService`, LED, boot record, reset request, deferred I2C scan |
 
-The table holds 11 tasks. `nav` runs at 100 Hz as a REALTIME task registered
+The map has 9 unconditional tasks plus up to 3 conditional tasks (`rx-ibus` or
+`ibus-telemetry`, `ibus-master`, `rx-jeti`), within `SCHEDULER_MAX_TASKS=12`.
+`nav` runs at 100 Hz as a REALTIME task registered
 before `control`; it previously ran from the 10 Hz `housekeeping` task. The
 `imu`/`sensor-slow` split is applied, MSP now runs in the `serial` task,
 servo autotrim moved to the 10 Hz `servo-trim` task, and the static priorities
@@ -156,7 +164,7 @@ Two windows on the same image: `control` 14.7% (13 s) and 14.8% (42 s), zero
 control overruns, `servo-trim` 0.2% CPU and 0 overruns. `System load` 48%.
 These are a **pre-nav-rate `-Og` capture (10 Hz nav)**, historical for the
 current `-O2` image; the 100 Hz-nav `-Og` image is captured in §9
-(`control` 15.3–15.5%) and the current O2 image in §10 (`control` 12.6–12.9%).
+(`control` 15.3–15.5%) and the historical 2026-11-18 O2 image in §10 (`control` 12.6–12.9%).
 Capture in `docs/fc/evidence/port/2026-11-18-scheduler.md`.
 
 The 10 Hz task still woke every 100 ms even when trim could not run. The
@@ -192,8 +200,9 @@ as iNav's `TASK_SERIAL` does.
 
 ## 5. Applied work and acceptance
 
-Goal was to lower overhead and keep 100 Hz control stable. Raising the rate was
-and remains out of scope.
+The 2026-11-18 goal was to lower overhead and keep 100 Hz control stable. Since
+2026-12-01 the control rate follows `looptime` at boot (default 5000 us =
+200 Hz; see §1/§2); the original 100 Hz bench results remain historical.
 
 Applied items (all five agreed items are done):
 
@@ -218,7 +227,7 @@ image** in `docs/fc/evidence/port/2026-11-18-o2.md` (§10):
 | Criterion | Target | Measured | Status |
 |---|---|---|---|
 | `control` overruns over the capture | 0 | 0 (all three images) | met |
-| Overruns over all tasks | 0 | `rx-ibus` 2 cumulative on current O2; 1 cumulative on each `-Og` image | NOT met (stated as measured, not explained away) |
+| Overruns over all tasks | 0 | `rx-ibus` 2 cumulative on historical 2026-11-18 O2 image; 1 cumulative on each `-Og` image | NOT met (stated as measured, not explained away) |
 | Control CPU share at 100 Hz | < 15% | O2 current: 12.6–12.9%; `-Og` pre-nav: 14.7% / 14.8%; `-Og` post-nav: 15.3–15.5% | **met on O2** and on the pre-nav `-Og` image; NOT met on the post-nav `-Og` image (historical) |
 | System load | lower than 71% | O2 current: 56%; `-Og` pre-nav: 48%; `-Og` post-nav: 61% | met |
 | CLI/MSP responsive at the same rates | unchanged | no rate/priority change to MSP; host 103/103 | met |
@@ -233,9 +242,9 @@ any window; no longer run is claimed.
 
 The control share fell from ~38.5% to 17.5% with the first round of fixes, to
 14.7% / 14.8% after the servo-autotrim move in §3.4 (pre-nav-rate `-Og`), and
-to 12.6–12.9% on the current `-O2` build. The post-nav-rate `-Og` image read
+to 12.6–12.9% on the historical `-O2` build (2026-11-18). The post-nav-rate `-Og` image read
 15.3–15.5% and remains historical. All of these are single load sessions, not
-long runs. **The < 15% target is met on the current O2 image (control
+long runs. **The < 15% target was met on the historical 2026-11-18 O2 image (control
 12.6–12.9%, system load 56%)** and was met on the pre-nav-rate `-Og` image; the
 post-nav-rate `-Og` capture did not meet it. No HIL or flight verification was
 performed: no HIL RTH run was done, so none of these figures verifies flight
@@ -315,7 +324,7 @@ RTH run was performed. Record: `docs/fc/evidence/port/2026-11-18-nav-rate.md`.
 ## 10. Current O2 bench capture
 
 Board ESP32-C6FH4, `/dev/ttyACM0`, image 651200 B, flashed
-2026-11-18, MAC `c8:da:29:0b:54:54`. This is the **current image**: application
+2026-11-18, MAC `c8:da:29:0b:54:54`. This is the **historical 2026-11-18 O2 image**: application
 `-O2` (`CONFIG_COMPILER_OPTIMIZATION_PERF=y`), bootloader `-Os`
 (`CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_SIZE=y`), `nav` at 100 Hz as a
 REALTIME task.

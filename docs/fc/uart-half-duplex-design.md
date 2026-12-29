@@ -10,6 +10,13 @@ Implementation note 2026-11-07: the core communication-mode model and the
 SBUS servo output are implemented in the working tree. See section 12 for the
 implemented surface and remaining verification gaps.
 
+Currentness note 2026-12-29: the design remains authoritative for the
+communication-mode/physical-layer split. Later additions include JETIEXBUS RX
+plus paired Ex Telemetry on the same 125000 8N1 half-duplex model and the
+external diode/isolation circuit; current host suite is 127/127, while bench
+waveform/echo checks remain unverified. See `jeti-exbus-telemetry-design.md`
+and `docs/fc/components/r4-rx-jetiexbus.md`.
+
 This document exists because previous reviews repeatedly conflated three
 independent things:
 

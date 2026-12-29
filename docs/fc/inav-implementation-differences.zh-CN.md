@@ -4,7 +4,7 @@
 
 基准：`tools/reference/inav`（iNav 8.0.0，`CMakeLists.txt` 中 `project(INAV VERSION 8.0.0)`）。该参考树带有本地 fork 扩展（特别是多接收机实例），因此本文在相关处区分“上游 iNav 8.0.0 标准行为”与“本地 fork/项目扩展”。
 
-本文是**实现差异说明**，不是“iNav 等价证明”或飞行放行文件。逐项业务逻辑审计、证据等级和缺口清单见 `docs/fc/inav-8.0-business-logic-differences.md`；硬件替代与等价性测试见 `docs/fc/port-deviations.md`；UART 半双工模型见 `docs/fc/uart-half-duplex-design.md`。
+本文是**实现差异说明**，不是“iNav 等价证明”或飞行放行文件。逐项业务逻辑历史审计与缺口清单见 `docs/fc/inav-8.0-business-logic-differences.md`（2026-11-19 历史快照，当前以组件契约/代码为准）；硬件替代与等价性测试见 `docs/fc/port-deviations.md`；UART 半双工模型见 `docs/fc/uart-half-duplex-design.md`。
 
 ## 0. 快速结论
 
@@ -93,7 +93,7 @@ S 端口复用示意图：
 - [FC_C6_GY87 S 端口与复用功能标注图](../images/C6-SuperMini-FC_C6_GY87.png)
 - [FC_C6_NOGYRO S 端口与复用功能标注图](../images/C6-SuperMini-FC_C6_NOGYRO.png)
 
-相关契约：`docs/fc/components/o2-mixer.md`、`docs/fc/candidate-output-model-design.md`、`docs/fc/fc-c6-nogyro-design.md`。
+相关契约：`docs/fc/components/o2-mixer.md`、`docs/fc/candidate-output-model-design.md`、`main/targets/FC_C6_NOGYRO.h`（`docs/fc/fc-c6-nogyro-design.md` 为已废弃的历史方案记录）。
 
 ### 1.4 飞控子集、控制/导航与传感器差异
 
@@ -105,7 +105,7 @@ S 端口复用示意图：
 - **传感器与总线**：当前目标以板载 GY-87（MPU 系列 IMU + BMP 气压计 + QMC/HMC/AK 等磁力计子集）和固定 GY-87 总线探测为主，不是 iNav 的全量传感器自动探测/驱动矩阵；NOGYRO 目标完全没有物理传感器与 I2C。
 - **OSD**：OSD 元素表和布局/MSP 协议与 iNav 对齐，但渲染器只覆盖有本地数据源的一部分元素；外部硬件或未实现子系统的元素会保持空白。详见 `docs/fc/osd-renderer-gap.md`。
 - **接收机协议范围**：项目实现 CRSF、IBUS、SBUS、JETIEXBUS 等串口接收机；iNav 的 MSP RX、SIM、FPORT、SRXL2、GHST 等不在当前项目接收机后端中（部分类型值仅保留设置兼容）。双接收机限制见 §1.1。
-- **安全/解锁**：iNav 的 arming blocker 与紧急解锁、飞行中重新解锁、逻辑条件覆盖等只移植了子集；已知差异/缺口见 `docs/fc/inav-8.0-business-logic-differences.md` §3、§4。不要用“iNav 有所以本项目也有”推断。
+- **安全/解锁**：iNav 的 arming blocker 与紧急解锁、飞行中重新解锁、逻辑条件覆盖等只移植了子集；历史审计差异/缺口见 `docs/fc/inav-8.0-business-logic-differences.md` §3、§4（当前实现以 `rc_output.c`、组件契约和测试为准）。不要用“iNav 有所以本项目也有”推断。
 - **调度与任务**：项目使用 ESP-IDF 平台调度槽（1 kHz 基础节拍 + 周期任务），不是 iNav 的 STM32 任务表和中断驱动模型；部分任务频率在移植中重新安排，详见 `docs/fc/README.md` §2 与 `docs/fc/task-scheduling-remediation.md`。
 
 ### 1.5 配置面、存储与协议兼容面
@@ -203,13 +203,13 @@ ESP32 GND ───────────────────── 对端
 
 | 主题 | 权威文档/源码 |
 |---|---|
-| 业务逻辑差异总表 | `docs/fc/inav-8.0-business-logic-differences.md` |
+| 业务逻辑差异历史清单 | `docs/fc/inav-8.0-business-logic-differences.md`（2026-11-19 历史快照） |
 | 硬件替代与等价性测试 | `docs/fc/port-deviations.md` |
 | 多 RX 组件契约 | `docs/fc/components/rx-abstraction.md`、`docs/fc/inav-cli-compat.md` §3.2 |
 | 多 RX 实现 | `main/rx/rx.c`、`main/rx/rx.h`、`main/rx/rx_crsf.c`、`main/rx/rx_sbus.c`、`main/rx/rx_ibus.c`、`main/protocol/ibus/ibus_slave.c` |
 | 舵机混控器 | `main/control/mixer.c`、`main/control/mixer.h`、`docs/fc/components/o2-mixer.md` |
 | 输出层/未解锁策略 | `main/rc/rc_output.c`、`docs/fc/components/o3-output-layer.md` |
-| 候选 S 输出模型 | `docs/fc/candidate-output-model-design.md`、`docs/fc/fc-c6-nogyro-design.md` |
+| 候选 S 输出模型 | `docs/fc/candidate-output-model-design.md`、`main/targets/FC_C6_NOGYRO.h` |
 | S 端口复用示意图 | [FC_C6_GY87](../images/C6-SuperMini-FC_C6_GY87.png)、[FC_C6_NOGYRO](../images/C6-SuperMini-FC_C6_NOGYRO.png) |
 | UART 半双工模型 | `docs/fc/uart-half-duplex-design.md`、`docs/fc/uart-use-cases.md` |
 | 半双工实现/开漏 | `main/uart/uart_manager.c`、`esp32c6/hal_lp_uart.c`、`main/config/pin_plan.c` |

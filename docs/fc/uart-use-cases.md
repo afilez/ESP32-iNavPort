@@ -10,7 +10,8 @@ Half-duplex semantics are defined in
 table are shorthand; half-duplex is a communication mode, not a single-wire or
 native-controller requirement. Protocol half-duplex may run on any port with
 the required TX/RX pads, using software echo/turnaround handling.
-Applies to: ESP32-C6 (ESP-IDF); `FC_C6_GY87` is the ESP32-C6 target
+Applies to: ESP32-C6 / ESP32-S3 (ESP-IDF); current targets `FC_C6_GY87`,
+`FC_C6_NOGYRO` (ESP32-C6) and `FC_S3_GY87` (ESP32-S3)
 Related: `docs/fc/components/rx-abstraction.md`,
 `docs/archive/crsf_pwm_target_design.md` §2.2
 
@@ -95,8 +96,9 @@ the runtime view from `serialConfig`:
 
 `serialrx_provider` selects the primary provider. The optional second receiver
 uses `receiver2_type` and `serialrx_provider_rx2`. The RX layer defaults
-`TARGET_MAX_RC_COUNT` to 1, but both current targets (`FC_C6_GY87`,
-`FC_S3_GY87`) set it to 2, so both instances are polled and selection takes
+`TARGET_MAX_RC_COUNT` to 1, but all current targets (`FC_C6_GY87`,
+`FC_C6_NOGYRO`, `FC_S3_GY87`) set it to 2, so both instances are polled and
+selection takes
 over after the 200 ms anti-flap window. The 2026-11-22 bench report had
 UART0 = IBUS and UART1 = CRSF, with either receiver taking over when the other
 disconnected — a bench observation, not HIL or oscilloscope proof. The LP UART
@@ -125,8 +127,9 @@ UART1 carries the ESC chain. CRSF and IBUS telemetry is in-band on UART0, so
 the telemetry feed itself costs no port.
 
 SBUS needs 100000 baud, 8E2 and inverted signalling. The ESP32-C6 HP/LP UARTs
-invert RX in software, so no external inverter is needed there; the
-STM32F401/F411 HAL has no inversion control and needs an external inverter.
+and ESP32-S3 HP UARTs invert lines in hardware (`uart_set_line_inverse`), so no
+external inverter is needed on those ESP32 targets; the retained STM32F401/F411
+sources have no inversion control and would need an external inverter.
 SBUS RX is receive-only and has no in-band telemetry. SBUS servo output is a separate simplex-TX function (100000 8E2, inverted).
 
 The accessory-master row is a deployment option: bind UART1 to `IBUS_MASTER`
@@ -216,7 +219,7 @@ supported way to disable it.
 Two constraints that are configuration or behaviour facts, not missing code:
 
 1. **A rebind without a second configured instance.** The RX layer defaults
-   `TARGET_MAX_RC_COUNT` to 1, but both current targets set it to 2, so two
+   `TARGET_MAX_RC_COUNT` to 1, but all three current targets set it to 2, so two
    receiver instances are polled and selection takes over after the 200 ms
    anti-flap window. The 2026-11-22 bench report had UART0 = IBUS and
    UART1 = CRSF, and either receiver took over when the other disconnected (a

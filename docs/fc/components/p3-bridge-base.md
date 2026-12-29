@@ -1,9 +1,19 @@
 # P3 — Bridge Base (Existing, Contract Only)
 
-Status: implemented; current contract
+Status: implemented; **historical bridge description** for MSP airspeed/CRSF
+telemetry. The legacy `rcSource*`/`rcChannels_t.us[]` receiver description here
+is superseded by the runtime RX abstraction (`rx-abstraction.md`, `main/rx/`);
+see the note below.
 Layer: L2
 Milestone: V0
 Depends on: none (existing code)
+
+> Currentness note (2026-12-29): `main/rx` now owns provider selection and the
+> `rcChannels_t` snapshot (`rcChannel_t{raw,data,expiresAt}` channels); the old
+> `rcSourceInit/Process/GetChannels` description and `.us[]` field below are
+> historical. MSP airspeed and CRSF telemetry bridge behaviour remains current.
+> The CPU figure is from the old 100 Hz control slot; current control runs at
+> configured `looptime` (default 200 Hz).
 
 ## 1. Purpose
 
@@ -55,7 +65,7 @@ link suppresses telemetry, parser CRC errors are counted by the host tools.
 
 | Item | Value |
 |---|---|
-| CPU | < 0.3% at the 100 Hz control-slot pump |
+| CPU | < 0.3% at the historical 100 Hz control-slot pump; current control slot follows `looptime` (default 200 Hz) and is unmeasured here |
 | RAM | existing buffers |
 
 ## 7. Tests

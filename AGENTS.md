@@ -37,7 +37,7 @@ ESP32-C6 飞控（FC）固件。端口与协议解耦，协议在运行时配置
 ## KEY STACKS
 - C11, FreeRTOS (ESP32-C6 / ESP32-S3)
 - 构建: ESP-IDF CMake
-- 串口: 3 个 UART 资源（2 HP + 1 LP），协议运行时配置；当前实现含 MSP、CRSF、IBUS、SBUS
+- 串口: C6 为 2 HP + 1 LP、S3 为 3 HP；协议运行时配置；当前实现含 MSP、CRSF、IBUS、SBUS、JETIEXBUS
 - BLE: NimBLE VCP 型 serial port（`SERIAL_PORT_BLE`），CC2541+NUS，3 分钟连接窗口；阶段 1 已实现，C6 已上板验证（Android + Windows + iPhone），S3 未上板
 
 ## HARDWARE LIMITS
@@ -170,15 +170,16 @@ hw/hal_console.h → esp32c6/hal_console.c
 `sdkconfig.defaults.fc_c6_nogyro` 是对应 overlay，`tools/target.sh` 据此生成
 `build-targets/<TARGET>/` 与被 gitignore 的 `sdkconfig.<target>`。
 `tools/target.sh list` 列出全部三个 TARGET。`FC_C6_NOGYRO` 是无传感器/无 I2C 的
-候选 S 输出目标，见 `main/targets/FC_C6_NOGYRO.h` 与
-`docs/fc/fc-c6-nogyro-design.md`。S3 的旧运行时结论不可信，待重验。
+候选 S 输出目标（14 个候选、12 路活跃硬件 PWM 上限），见
+`main/targets/FC_C6_NOGYRO.h` 与 `docs/fc/candidate-output-model-design.md`
+（`docs/fc/fc-c6-nogyro-design.md` 仅为已废弃历史方案）。S3 的旧运行时结论不可信，待重验。
 `TARGET_ESP32C6` / `TARGET_ESP32S3` 是平台宏；`TARGET_STM32F401` 仍保留为
 平台宏，但没有 target selector。
 
 ## PORT MODEL
 - 端口是虚拟资源（0..2），只有角色（传感器输入/接收机输出）与能力画像；USB VCP 是标识 20
 - 协议是独立驱动模块；TARGET 只提供引脚、能力与默认绑定，协议绑定在运行时配置
-- `FC_C6_GY87`：UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = GNSS（9600，GPIO6/7），ADC 电压/电流 = GPIO0/1（ADC1_CH0/CH1），LP UART = 虚拟端口 2（资源；出厂默认绑定 MSP 空速，双工 RX/TX GPIO4/5，`TARGET_LP_UART_TX_ENABLE=1`；运行时任意绑定），I2C GPIO2/3（400 kHz），PWM 候选 9 路（GPIO20/19/18/14/9/0/1/6/7；ADC/UART1 活跃时基准 5 路）。
+- `FC_C6_GY87`：UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = GNSS（9600，GPIO6/7），ADC 电压/电流 = GPIO0/1（ADC1_CH0/CH1），LP UART = 虚拟端口 2（资源；出厂默认绑定 MSP 空速，双工 RX/TX GPIO4/5，`TARGET_LP_UART_TX_ENABLE=1`；运行时任意绑定），I2C GPIO2/3（400 kHz），候选 S1..S12 = GPIO20/19/18/14/9/0/1/8/4/5/6/7（活跃硬件 PWM 上限 12；GPIO2/3/15 静态排除；旧 9 槽 `TARGET_OUTPUT_SLOTS` 仅为 legacy 表）。
 - `FC_S3_GY87`：UART0 = 接收机 CRSF（420000，TX GPIO43 / RX GPIO44），UART1 = GNSS（9600，TX GPIO1 / RX GPIO2），I2C SCL GPIO3 / SDA GPIO4（400 kHz），第三个 HP UART（虚拟端口 2）= MSP 空速（115200，TX GPIO5 / RX GPIO6），7 路 PWM（GPIO9/10/11/12/13/8/7），WS2812 GPIO48，无独立状态 LED，无 LP UART
 - S3 右侧排针除电源外为 GPIO13..8，其中 GPIO8..13 与左侧第 9 针 GPIO7 组成 7 路 PWM；背面预留焊盘不参与当前绑定
 - `TARGET_LP_UART_TX` 表达能力：LP IO MUX TX 焊盘存在且可配置时为引脚号（C6 为 GPIO5），`-1` 仅表示板级无此焊盘或不可配置；是否默认请求由 `TARGET_LP_UART_TX_ENABLE`（0/1，默认 0）决定，本 TARGET 为 1
@@ -239,11 +240,11 @@ iNav 常用文件（相对 `tools/reference/inav`）：
 - LP core 程序镜像按 8192 字节预留区填充；实际 text+data+bss ≈2.7 KiB，小幅增加可直接容纳，超过 8192 需同步增大 `CONFIG_ULP_COPROC_RESERVE_MEM`
 - CRC 函数 (`mspCrc8DvbS2`, `crcsfFrameCRC`, `calculate_crc`) 在各模块重复 — 应提取到 `hw/` 工具
 - `ibus_api.h` 与 `ibus_protocol.h` 部分函数重复 — 考虑合并
-- storage 只接受当前 `STORAGE_VERSION`（当前 38，`main/config/storage.h`）；任何旧版本 blob 整体失效，参数表、PG 块与串口块回到编译默认值，没有迁移路径；旧配置用 CLI `dump` 重导入
-- 串口块与运行时绑定未验证；SBUS 反相依赖 C6 的 HP/LP 线路反相能力（能力是 datasheet 事实，行为未验证）
+- storage 只接受当前 `STORAGE_VERSION`（当前 39，`main/config/storage.h`；387 行参数表）；任何旧版本 blob 整体失效，参数表、PG 块与串口块回到编译默认值，没有迁移路径；旧配置用 CLI `dump` 重导入
+- 串口块与运行时绑定未验证；SBUS 反相依赖 ESP32-C6 HP/LP 与 ESP32-S3 HP UART 的硬件线路反相能力（能力是 datasheet 事实，行为未验证）
 - S3 `control` 100 Hz、`control late ticks`、CPU 负载/MSP 半值等旧结论不可信，待重验
 - 全新 checkout 请用 `tools/target.sh build <TARGET>`：sdkconfig 由已提交的 `sdkconfig.defaults*` 生成，不依赖已有 `sdkconfig.fc_s3_gy87`；直接 `idf.py` 时需自行传 `SDKCONFIG_DEFAULTS`
 - BLE Stage 1 已实现并通过主机测试/双目标构建；C6 已上板验证广播/建链/GATT（Android SpeedyBee + Windows 11 26H2/AX210 + iPhone SpeedyBee，见 `docs/fc/evidence/rf/ble-msp-c6-2026-12-03.md`）。Windows 中心端要求非空 scan response，否则发现设备但不发 `CONNECT_IND`；TX 功率用 +9 dBm（+20 dBm 偶发失败）。仍待验证：S3 板级、LP UART 共存、吞吐、HIL。Configurator 首页姿态数据卡住是既有 MSP/OSD 问题，非 BLE
 - `rcChannels_t.us[]` 已还原为 iNav `rcChannel_t{raw,data,expiresAt}`；`publishInitial()`/`s_pulseHistory` 已删除
-- `rcOutputCount()` 已改用 `mixerGetRequiredServoOutputs()`，不再把规则条数当输出数
+- `rcOutputCount()` 在候选 S 模型上返回启动解析的 active candidate `activeCount`；legacy fallback 才使用 `mixerGetRequiredServoOutputs()`；不再把规则条数当输出数
 - 本实例 console 走 USB Serial/JTAG；STM32 平台源码保留但没有 target selector，不参与构建

@@ -1,6 +1,12 @@
 # 电机配置暴露与 ESC RPM 换算对齐方案
 
-状态：方案（未实施）
+状态：**已实现（2026-12-25；2026-12-29 标注文档状态）**。本文件保留为方案/设计
+记录；当前行为契约见 `docs/fc/components/o2-mixer.md` §4.5、`p1-msp-fc.md`、
+`c1-param-table.md`、`c2-storage.md` 与 `surface-matrix.md`。下文 §1 的
+“尚未实现”及 §4.1 的 `PARAM_TABLE_VERSION 15 / STORAGE_VERSION 35` 是实施前
+的旧基线；当前为参数表 version 18 / storage 39（387 行），`motor_poles` 行号
+385、`servo_protocol` 386、`report_cell_voltage` 387。旧 blob 无迁移，按现行
+storage 策略整体拒绝。
 
 基准：
 

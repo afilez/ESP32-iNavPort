@@ -1,5 +1,12 @@
 # INAV MSP / CLI 对齐核查
 
+> **历史快照（2026-11，commit `619f73c`），不是当前对齐结论。** 下文计数和
+> “无 GPS/导航/自动着陆”等陈述已被后续实现（GNSS、导航、JETI、motor/ESC
+> 设置、候选 S 输出、storage v39 等）取代。当前权威记录：
+> `docs/fc/msp-conformance.md`（逐页/字段）、`docs/fc/surface-matrix.md`
+> （kernel/CLI/MSP 三面）与 `docs/fc/components/p1-msp-fc.md`。本文件仅保留
+> 作历史溯源；不要据其缺失项判断当前固件能力。
+
 - 本固件基准：commit `619f73c`（`master`）
 - 对照基准：`tools/reference/inav`，iNav 8.0.0
 - 本文所有计数均由第 6 节命令产出，可原样复跑；没有“待确认”条目。

@@ -47,12 +47,17 @@ bool rcOutputInit(void);
 
 void rcOutputProcess(const rcChannels_t *rc,
                      const controlSetpoint_t *ctl,
-                     outputMode_t mode);
+                     outputMode_t mode,
+                     uint32_t dtUs);
 
 /* Pure conversion used by MANUAL on the FC target and reusable by O5. */
-void rcOutputBuildManualSetpoint(const rcChannels_t *rc,
-                                 controlSetpoint_t *out);
+void rcOutputBuildManualSetpointFromCommand(const failsafeRcCommand_t *cmd,
+                                            controlSetpoint_t *out);
 ```
+
+`dtUs` is the measured control-loop period and drives the mixer speed limiter.
+The legacy `rcOutputReconfigurePwm()` remains only as a side-effect-free stub
+that returns `false`: output mapping is frozen after boot.
 
 `outputMode_t` and `controlSetpoint_t` are owned by the L0 header
 `main/control/setpoint.h`.
@@ -134,19 +139,29 @@ Mode dispatch:
   clamp runs. `s_servoSlots[]` excludes `OUTPUT_DOMAIN_MOTOR`, so motor slots
   never enter the filter.
 - Only this module calls `pwmOutputSetChannelUs`.
-- Output capability: PWM is a fixed candidate slot table (`TARGET_OUTPUT_SLOTS`,
-  read through `outputSlotCount()` and `pinPlanPwmSlotPin()`).
-  `rcOutputCount()` follows the fixed slot count; a slot with no planned pin
-  stays `-1`, is not driven, and is skipped in the servo list. Slots are never
-  compacted or reindexed. `mixerSetUsableOutputs()` receives the same capacity,
-  so the mixer's rule slots are never mistaken for outputs. The MSP servo report
-  is the logical `MAX_SUPPORTED_SERVOS` (16); the usable-output capacity only
-  decides which mixes are driven (`o2-mixer.md` §4.2).
-- Reconfiguration: a committed serial configuration asks the output layer to
-  reinstall the fixed slots. While armed the request is refused and the HAL is
-  not touched; while disarmed `pwmOutputInit()` reinstalls the slot table and
-  every output returns to the disarmed policy (§12). A hole does not fail init;
-  timer or frequency-group exhaustion is reported by `halPwmInit()`.
+- Output capability: all current TARGETs use the **candidate S output model**
+  (`TARGET_OUTPUT_MODEL_CANDIDATE_S = 1`, `main/pwm/output_candidate.*` and
+  `output_model.*`). The boot-resolved `outputCandidatePlan_t` is frozen for
+  the power cycle; `rcOutputCount()` returns its `activeCount`. The plan
+  allocates motor first, then the servo span (including gaps), subtracts
+  runtime UART/ADC/LED/I2C claims, enforces the 12-channel active hardware PWM
+  cap (`OUTPUT_CANDIDATE_MAX_ACTIVE == 12`), and reports `motorMissing` /
+  `unassignedServoCount` / frequency-group failure as `PWM_OUTPUT_ERROR`
+  arming blockers. The legacy `TARGET_OUTPUT_SLOTS` table remains a
+  compatibility/fallback path, not the active mapping on these TARGETs.
+  `mixerSetUsableOutputs()` receives the installed servo slot count, so rule
+  slots are never mistaken for physical outputs. The MSP servo report remains
+  the logical `MAX_SUPPORTED_SERVOS` (16) (`o2-mixer.md` §4.2).
+- Reconfiguration: **runtime output remapping/reinitialisation is removed**.
+  Mapping-related configuration writes are rejected while armed; while
+  disarmed they update only the config view and the new mapping takes effect
+  after reboot. `rcOutputReconfigurePwm()` is a false-returning stub and never
+  touches the HAL. A boot-plan hole is skipped; shortage, missing motor or
+  frequency-group exhaustion prevents arming with `PWM_OUTPUT_ERROR`.
+- Current candidate counts: `FC_C6_GY87` = 12 candidates (S1..S12, 12 active
+  cap), `FC_C6_NOGYRO` = 14 candidates (S1..S14, 12 active cap),
+  `FC_S3_GY87` = 7 candidates (S1..S7, 7 outputs). See
+  `docs/fc/candidate-output-model-design.md`.
 
 References: `src/main/fc/rc_modes.h:29`, `src/main/fc/rc_controls.c:213`,
 `src/main/fc/fc_core.c:359-364`, `src/main/flight/failsafe.c:101-144`,
@@ -166,14 +181,14 @@ References: `src/main/fc/rc_modes.h:29`, `src/main/fc/rc_controls.c:213`,
 
 | Item | Value |
 |---|---|
-| Cycles | < 120 per 100 Hz call |
+| Cycles | < 120 per control-slot call (configured `looptime`, default 200 Hz) |
 | RAM | state flags and mixer table pointer |
 
 ## 7. Tests
 
 - `test_rc_output` (existing): passthrough unchanged, the `BOXARM` gate, the
   arm blockers, the failsafe service's held command, output count follows the
-  fixed slot table, a plan hole keeps later slots, no remap while armed. The
+  candidate/boot output plan, a plan hole keeps later slots, no remap while armed. The
   servo LPF rows cover zero-cutoff passthrough, 20 Hz step smoothing and
   convergence, and the motor-slot bypass.
 - `test_servo_filter`: zero-cutoff and Nyquist/above-Nyquist passthrough,
@@ -202,12 +217,14 @@ References: `src/main/fc/rc_modes.h:29`, `src/main/flight/servos.c:458-471`,
 
 Existing tests green, parity table, scope capture in MANUAL and STAB.
 
-r64 capability evidence: `FC_C6_GY87` drives 7 wired outputs
-(`TARGET_OUTPUT_SLOT_COUNT` = 7). The MSP servo reports are the logical
+Historical r64 evidence (pre-candidate model): `FC_C6_GY87` drove 7 wired
+outputs (`TARGET_OUTPUT_SLOT_COUNT` = 7). The current TARGETs use the candidate
+S model with counts listed in §4; board/HIL validation of the current candidate
+mappings remains pending for NOGYRO/S3. The MSP servo reports remain the logical
 `MAX_SUPPORTED_SERVOS` ceiling on every target: `MSP2_INAV_MIXER` byte 8 = 16
 and `MSP_SERVO_CONFIGURATIONS` = 224 bytes (16 × 14). `test_mixer` and
-`test_msp_fc` assert that shape; the seven wired outputs and the sixteen logical
-servo slots are separate facts.
+`test_msp_fc` assert that shape; active candidate outputs and the sixteen
+logical servo slots are separate facts.
 
 ## 9. Open questions
 

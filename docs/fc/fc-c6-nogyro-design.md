@@ -1,6 +1,13 @@
 # FC_C6_NOGYRO 候选 S 输出与 TARGET 兼容方案
 
-Status: 方案（未实施，2026-12-25）
+Status: **SUPERSEDED HISTORICAL PROPOSAL** (written 2026-12-25; marked
+historical 2026-12-29). The TARGET is implemented, but not with this document's
+15/16-candidate proposal: current `main/targets/FC_C6_NOGYRO.h` uses 14
+candidates S1..S14 on GPIO20,19,18,14,9,0,1,8,4,5,6,7,2,3 with a 12-channel
+active PWM cap, S8=GPIO8 WS2812, S13/S14=GPIO2/3 plain PWM, no S15/S16, and
+current storage is v39 (not v36). Current contract:
+`docs/fc/candidate-output-model-design.md` and `main/targets/FC_C6_NOGYRO.h`.
+The text below is retained as the original design record only.
 
 基准与权威：
 

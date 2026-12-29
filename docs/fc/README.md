@@ -63,8 +63,9 @@ UART and port model:
 iNav surface compliance:
 
 - [inav-cli-compat.md](inav-cli-compat.md) — CLI compatibility policy.
-- [inav-msp-cli-alignment.md](inav-msp-cli-alignment.md) — MSP/CLI alignment
-  check against iNav 8.0.0.
+- [inav-msp-cli-alignment.md](inav-msp-cli-alignment.md) — **historical
+  snapshot** (commit `619f73c`, 2026-11); not current parity status. Use
+  `msp-conformance.md`, `surface-matrix.md` and `components/p1-msp-fc.md`.
 - [msp-conformance.md](msp-conformance.md) — MSP conformance, page by page.
 - [surface-matrix.md](surface-matrix.md) — configuration surface matrix
   (kernel / CLI / MSP).
@@ -73,8 +74,10 @@ iNav surface compliance:
 - [port-deviations.md](port-deviations.md) — hardware-forced substitutions with
   their equivalence tests.
 - [inav-8.0-business-logic-differences.md](inav-8.0-business-logic-differences.md)
-  — current module-by-module business-logic checklist, including boot
-  calibration, arming gates, emergency/forced arming and safety conventions.
+  — **historical code-review checklist snapshot (2026-11-19)**; retained for
+  provenance and unresolved-gap tracking, not a current parity claim. Current
+  behaviour is owned by the component contracts, `port-deviations.md` and
+  `inav-implementation-differences.zh-CN.md`.
 - [inav-implementation-differences.zh-CN.md](inav-implementation-differences.zh-CN.md)
   — Chinese overview of firmware and hardware implementation differences from
   iNav (multi-RX instances, disarmed throttle servo override, fixed-point/no
@@ -96,13 +99,15 @@ Platform and deployment:
   treating as facts).
 - [partition-layout.md](partition-layout.md) — flash table, 4 MiB, no OTA.
 - [provisioning.md](provisioning.md) — post-erase bench provisioning.
-- [adc-support-design.md](adc-support-design.md) — iNav ADC voltage/current sampling, channel mapping, CLI/MSP calibration.
+- [adc-support-design.md](adc-support-design.md) — iNav ADC voltage/current sampling, channel mapping, CLI/MSP calibration (its 9-slot/TARGET_OUTPUT_SLOTS and storage-34 notes are historical; current output model is `candidate-output-model-design.md`).
 
 Open work and history:
 
-- [performance-audit.md](performance-audit.md) — current performance debt
-  audit: IRAM/flash placement, 64-bit division, string-keyed parameter lookup,
-  soft-float, blocking I/O, scheduler load accounting.
+- [performance-audit.md](performance-audit.md) — **historical audit baseline
+  (2026-11-27)** of performance debt: IRAM/flash placement, 64-bit division,
+  string-keyed parameter lookup, soft-float, blocking I/O, scheduler load
+  accounting. Its 100 Hz measurements predate the `looptime`-driven default
+  control rate (200 Hz, 2026-12-01); do not quote it as a current measurement.
 - [performance-remediation-plan.md](performance-remediation-plan.md) —
   implementation plan derived from the audit: measurement harness, IRAM/DRAM
   placement, parameter caching, fixed-point replacement, blocking-I/O removal,
@@ -111,12 +116,15 @@ Open work and history:
   flags) are tracked in plan §8 and
   [evidence/performance/gap-check-2026-12-01.md](evidence/performance/gap-check-2026-12-01.md).
 - [i2c-scheduling-improvement-plan.md](i2c-scheduling-improvement-plan.md) —
-  I2C scheduling/error handling, P0–P2 implemented, P3 not implemented.
+  **historical plan snapshot** for I2C scheduling/error handling; P0–P2 were
+  implemented, P3 not implemented, and its pre-refactor single-task/100 Hz
+  scheduling description is superseded by `task-scheduling-remediation.md`.
 - [fix-list.md](fix-list.md) — historical defect log. It is a log, not current
   status: behaviour lives in the code and the component contracts.
 - [handoff/2026-11-20-ibus-rth-analysis.md](handoff/2026-11-20-ibus-rth-analysis.md)
-  — open analysis for autonomous-waypoint RTH and the iBUS RX/telemetry path;
-  no iBUS fix applied.
+  — **historical analysis snapshot** for autonomous-waypoint RTH and the iBUS
+  RX/telemetry path; later JETI/iBUS implementation changes supersede parts of
+  it. No open hardware claim should be based on it alone.
 
 Other current notes and analyses: [altitude-z-estimator-gap.md](altitude-z-estimator-gap.md),
 [osd-renderer-gap.md](osd-renderer-gap.md), [sign-direction-audit.md](sign-direction-audit.md),
@@ -124,9 +132,13 @@ Other current notes and analyses: [altitude-z-estimator-gap.md](altitude-z-estim
 [gps-provider-8.0-alignment-plan.md](gps-provider-8.0-alignment-plan.md),
 [s3-platform-float-kernel-plan.md](s3-platform-float-kernel-plan.md),
 [ram-code-fastmem-memo.md](ram-code-fastmem-memo.md),
-[candidate-output-model-design.md](candidate-output-model-design.md),
-[fc-c6-nogyro-design.md](fc-c6-nogyro-design.md) (`FC_C6_NOGYRO` design),
-[motor-config-esc-rpm-design.md](motor-config-esc-rpm-design.md),
+[candidate-output-model-design.md](candidate-output-model-design.md) (current
+candidate S output model, Rev 4),
+[fc-c6-nogyro-design.md](fc-c6-nogyro-design.md) (**superseded historical
+proposal** for `FC_C6_NOGYRO`; current target is `main/targets/FC_C6_NOGYRO.h` +
+`candidate-output-model-design.md`),
+[motor-config-esc-rpm-design.md](motor-config-esc-rpm-design.md) (implemented;
+see status note),
 [blackbox-internal-flash-draft.md](blackbox-internal-flash-draft.md) (draft, not implemented).
 
 Superseded issue logs, transport memos, early feasibility studies and platform
@@ -140,9 +152,10 @@ cleanup.
 
 ## 2. Current task and rate table
 
-From [task-scheduling-remediation.md](task-scheduling-remediation.md) §2
-(applied 2026-11-18; `FC_C6_GY87`). The control rate follows the `looptime`
-parameter (default 5000 us = 200 Hz).
+Verified against `main/fc_main.c` on 2026-12-29; base analysis in
+[task-scheduling-remediation.md](task-scheduling-remediation.md) §2 (applied
+2026-11-18; `FC_C6_GY87`). The control rate follows the `looptime` parameter at
+boot (default 5000 us = 200 Hz; scheduler 1 kHz ceiling).
 
 | Task | Rate | Priority (iNav value) |
 |---|---:|---|
@@ -157,14 +170,18 @@ parameter (default 5000 us = 200 Hz).
 | `rx-ibus` | 1 kHz (only with an IBUS serial RX port) | HIGH (5) |
 | `ibus-telemetry` | 1 kHz (only with `PORT_FUNCTION_TELEMETRY_IBUS` and no IBUS serial RX port) | HIGH (5) |
 | `ibus-master` | 1 kHz (only with `PORT_FUNCTION_IBUS_MASTER`) | MEDIUM (3) |
+| `rx-jeti` | 500 Hz (only with a JETIEXBUS serial RX port) | HIGH (5) |
 | `housekeeping` | 10 Hz | HIGH (5) |
 
 `rx-ibus` and `ibus-telemetry` are mutually exclusive at boot: they run the
 same 1 kHz service (`rxIbusSlot`) under the role name that matches the active
 port usage, and `rx-ibus` also services a standalone telemetry port when an
-IBUS RX provider is active.
+IBUS RX provider is active. `rx-jeti` is registered only when the boot-resolved
+receiver provider is `JETIEXBUS`; `ibus-master` only with an IBUS master port.
 
-The table registers 11 tasks (`rx-ibus` or `ibus-telemetry`, never both).
+The scheduler table holds 9 unconditional tasks and up to 3 conditional tasks
+(`rx-ibus` or `ibus-telemetry`, `ibus-master`, `rx-jeti`), within the
+12-task scheduler ceiling.
 When a standalone `PORT_FUNCTION_TELEMETRY_IBUS` port is active with no IBUS
 serial RX provider, the task is named `ibus-telemetry`. `nav` is registered
 before `control` at the same
@@ -172,25 +189,28 @@ rate and priority; the dispatcher runs the earliest overdue REALTIME deadline
 first and keeps the first match, so `nav` publishes the setpoint that the same
 tick's `control` run consumes.
 
-## 3. Bench facts (2026-11-18)
+## 3. Historical bench facts (2026-11-18; not current measurements)
 
-> These are historical captures for the 2026-11-18 image. The current
-> performance-debt audit and the reported 80% image are in
-> [`performance-audit.md`](performance-audit.md); do not mix the two baselines.
+> These are historical captures for the 2026-11-18 image. Image sizes, the
+> 100 Hz control rate and load figures below are **not current facts**; current
+> code defaults to `looptime=5000 us` (200 Hz control) and AGENTS.md forbids
+> quoting old build sizes as current. The performance-debt audit and reported
+> baseline are in [`performance-audit.md`](performance-audit.md).
 
-### 3.1 O2 default — current image
+### 3.1 O2 capture (historical 2026-11-18 image)
 
-The application is now built at `-O2` (`CONFIG_COMPILER_OPTIMIZATION_PERF=y`,
-set in `sdkconfig.defaults` and in both `sdkconfig.fc_c6_gy87` /
-`sdkconfig.fc_s3_gy87`); the bootloader stays `-Os`
-(`CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_SIZE=y`). All figures in this
-subsection are from this build.
+The 2026-11-18 image was built at `-O2`
+(`CONFIG_COMPILER_OPTIMIZATION_PERF=y`, set in `sdkconfig.defaults`); the
+bootloader stays `-Os` (`CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_SIZE=y`).
+All figures in this subsection are from that historical build, not from the
+current tree.
 
-Image sizes: `FC_C6_GY87` 656080 B; `FC_S3_GY87` 609840 B. S3 was flashed
-on 2026-11-19 and boots to the CLI at 240 MHz;
-HIL/peripheral bench validation is pending. S3 `control` was restored to
-100 Hz on 2026-11-19 by anchoring shard deadlines; the residual
-`control late ticks` count is recorded in `evidence/ESP32S3/bringup/p02-flash-240.md`.
+Historical image sizes: `FC_C6_GY87` 656080 B; `FC_S3_GY87` 609840 B. The S3
+target was flashed on 2026-11-19 and reported booting to the CLI at 240 MHz;
+per current `AGENTS.md`, all S3 runtime claims remain unverified and must be
+re-measured. S3 `control` was 100 Hz in the 2026-11-19 capture by anchoring
+shard deadlines; the residual `control late ticks` count is recorded in
+`evidence/ESP32S3/bringup/p02-flash-240.md`.
 
 Board ESP32-C6FH4, `/dev/ttyACM0`, image 656080 B, flashed 2026-11-18,
 MAC `c8:da:29:0b:54:54`.

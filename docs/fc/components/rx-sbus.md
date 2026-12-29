@@ -1,8 +1,9 @@
 # RX SBUS Parser
 
-Status: implemented; host tests pass. UART/RX integration is deferred to r68.
+Status: implemented; host tests pass. Integrated into the runtime RX path via
+`main/rx/rx_sbus.c`; board/HIL revalidation remains pending.
 Layer: L1 protocol driver
-Milestone: R67
+Milestone: R67/R68
 Depends on: r66 four-UART model
 
 ## 1. Purpose

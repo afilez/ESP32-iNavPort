@@ -1,7 +1,11 @@
 # I2C 总线调度与错误处理 — 改进计划
 
-**状态：P0/P1/P2 已实施（2026-11-13，commit `a53acde`）。** P3（I2C-UART 桥）未实施，
-前置条件与 §5 的 RMT 决策不变。实施时已按符号重新核对；下文行号保留为当时形状。
+**状态：历史计划快照（P0/P1/P2 已实施，2026-12-29 标注），不是当前调度/架构描述。**
+下文 §1 的“单 FreeRTOS 任务 / control 100 Hz / console 在 control slot”等是 2026-11-08
+基线，后来已被 `docs/fc/task-scheduling-remediation.md`（独立周期任务、`serial` 槽、
+`looptime` 驱动 control 默认 200 Hz）取代；当前任务图以 `docs/fc/README.md` §2 和
+`main/fc_main.c` 为准。P3（I2C-UART 桥）未实施；前置条件与 §5 的 RMT 决策不变。
+实施时已按符号重新核对；下文行号保留为当时形状。
 
 - 证据基准：commit `37cf38f74766e097368d26f001e954afc30bb021`（2026-11-08）
 - 工具链基准：ESP-IDF v5.5.6（`tools/reference/esp-idf`）

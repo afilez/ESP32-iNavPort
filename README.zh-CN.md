@@ -83,7 +83,7 @@ S3 的 9 针数字侧映射依据 `docs/fc/s3-platform-float-kernel-plan.md` §3
 - 出厂串口默认：逻辑 UART1 = `SERIAL_RX`，SBUS 100000 8E2 反相（simplex RX，仅占 RX GPIO17，释放 GPIO16）；逻辑 UART2/3 默认为 `NONE`。
 - 候选 S 输出：S1..S14 = GPIO20、19、18、14、9、0、1、8、4、5、6、7、2、3；**候选 14 路，但活跃硬件 PWM 上限为 12 路**。
 - 其中 S5 GPIO9 为 BOOT strapping，S6/S7 为 ADC1_CH0/CH1，S8 GPIO8 为 WS2812 DIN，S9..S12 为逻辑 UART3/2 的 RX/TX，S13/S14 为 GPIO2/3（本 TARGET 无 I2C，因此是普通 PWM 候选）。
-- GPIO15（状态 LED）静态排除；GPIO16/17（逻辑 UART1）不在候选池。详见 `main/targets/FC_C6_NOGYRO.h`、`docs/fc/fc-c6-nogyro-design.md` 与 `docs/fc/candidate-output-model-design.md`。
+- GPIO15（状态 LED）静态排除；GPIO16/17（逻辑 UART1）不在候选池。详见 `main/targets/FC_C6_NOGYRO.h` 与 `docs/fc/candidate-output-model-design.md`（`docs/fc/fc-c6-nogyro-design.md` 是已废弃的历史方案记录）。
 
 ![FC_C6_NOGYRO S 端口与复用功能标注图](docs/images/C6-SuperMini-FC_C6_NOGYRO.png)
 
@@ -227,10 +227,10 @@ idf.py -B build-targets/FC_C6_GY87 -D SDKCONFIG=sdkconfig.fc_c6_gy87 \
 ## 状态
 
 - `FC_C6_GY87` 是生产目标；主机测试与 ESP-IDF 构建是验收门槛。
-- `FC_C6_NOGYRO` 已接入构建（Kconfig、target 头文件、defaults、候选输出测试）；板级验证项仍待完成，见 `docs/fc/fc-c6-nogyro-design.md` 与 `docs/fc/candidate-output-model-design.md`。
+- `FC_C6_NOGYRO` 已接入构建（Kconfig、target 头文件、defaults、候选输出测试）；板级验证项仍待完成，见 `main/targets/FC_C6_NOGYRO.h` 与 `docs/fc/candidate-output-model-design.md`。
 - `FC_S3_GY87` 已接入并可构建，但旧的运行时声明（构建尺寸、Flash、240 MHz、100 Hz、负载）均未验证，不得当作事实；需重新做台架/运行时验证。见 `docs/esp32s3_supermini_platform.md` 与 `docs/fc/evidence/ESP32S3/bringup/`（历史记录）。
 - BLE 串口传输（`SERIAL_PORT_BLE`）阶段 1 已实现并在 `FC_C6_GY87` 上板验证；S3 板级验证待完成，见 `docs/fc/ble-msp-transport-design.md`。
-- SBUS RX 反相依赖 ESP32-C6 HP/LP UART 的线路反相能力；详细能力与限制见 `docs/fc/components/rx-sbus.md`。
+- SBUS RX 反相依赖 ESP32-C6 HP/LP 与 ESP32-S3 HP UART 的硬件线路反相能力；详细能力与限制见 `docs/fc/components/rx-sbus.md`。
 - 存储只接受当前 `STORAGE_VERSION`（当前为 39，见 `main/config/storage.h`）；旧版本 blob 没有迁移路径，配置恢复使用 `dump`/重新导入或按 `docs/fc/provisioning.md` 重新配置。
 - 当前固件是固定翼 iNav 子集，且存在若干已知实现差异/缺口；请先阅读 [与 iNav 的实现差异](docs/fc/inav-implementation-differences.zh-CN.md)、`docs/fc/port-deviations.md` 与 `docs/fc/inav-8.0-business-logic-differences.md`，不要把本构建当作完整 iNav 等价替代。
 

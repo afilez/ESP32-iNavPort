@@ -1,8 +1,14 @@
-# iNav 8.0 business-logic differences — current checklist
+# iNav 8.0 business-logic differences — historical checklist snapshot
 
-Status: evidence-graded code-review checklist, 2026-11-19. This document
-records local observations and candidate differences. It is **not** a proof of
-iNav equivalence, and it is not a flight-release approval.
+Status: **historical evidence-graded code-review checklist, snapshot
+2026-11-19; rechecked/annotated 2026-12-29.** It is retained for provenance
+and unresolved-gap tracking; it is **not** a current parity claim or a
+flight-release approval. Where this file conflicts with the current component
+contracts, `port-deviations.md`, `inav-implementation-differences.zh-CN.md` or
+the code, those current sources win. Several statements below describe the
+2026-11-19 tree (for example the old 100 Hz control model, pre-candidate PWM
+slot model and old storage version) and are marked or corrected inline only
+where they otherwise mislead.
 
 Authority: the project tree, the iNav 8.0.0 comparison tree, user-provided facts,
 and the evidence records cited below. This pass compares code paths and
@@ -74,8 +80,10 @@ small arming interlock. The highest-risk differences are:
 6. **HIL session lifetime matches iNav.** `hilTick()` no longer ends the
    session on frame pause; only an explicit disconnect disarms and clears the
    injected samples.
-7. **OSD is a partial renderer.** 29 `OSD_*` cases exist against 167 layout
-   entries; the rest remain blank even when placed.
+7. **OSD is a partial renderer.** The 2026-11-19 snapshot had 29 `OSD_*`
+   cases against 167 layout entries; current verification (2026-12-29) has
+   109 unique cases and 58 without a case/data source. The rest remain blank
+   even when placed (`osd-renderer-gap.md`).
 
 Do not arm or fly this build while treating the missing gates as
 “not applicable”; they are local behavioural gaps. The existing evidence is
@@ -99,11 +107,11 @@ a code/logic review, not a flight-release approval.
 5. `baroStartCalibration()`, `attitudeInit()`, `fcApplyCalibration()`,
    rangefinder, battery, scheduler registration and `schedulerStart()`.
 
-There is **no `gyroStartCalibration()`** and no explicit
-`pitotStartCalibration()` in this sequence. The gyro calibration state machine
-is started only by `calib gyro` (CLI) or the corresponding internal API. Pitot
-zeroing begins lazily when the first MSP airspeed sample arrives
-(`main/protocol/msp/msp_sensor.c:86-115`).
+The 2026-11-19 snapshot noted no `gyroStartCalibration()`/explicit
+`pitotStartCalibration()` in this sequence. Current code calls
+`calibStartBootGyro()` from `fcMain()` when `init_gyro_cal` is on (see
+`components/c3-calibration.md`); pitot zeroing begins lazily when the first MSP
+airspeed sample arrives (`main/protocol/msp/msp_sensor.c`).
 
 ### 2.2 iNav comparison
 
@@ -302,12 +310,12 @@ parity claim.
 | B2 test registration | Test build | Host test registration | `N/A` | `components/b2-test-registration.md` |
 | H1 I2C | Platform HAL | ESP-IDF I2C; live scan verified | `N/A` | `components/h1-hal-i2c.md` |
 | H2 console | CLI/MSP transport | USB Serial/JTAG; CLI/MSP router | `DEVIATION` | `components/h2-hal-console.md` |
-| H3 scheduler | iNav task priorities | Cooperative 1 kHz base, 250/100/50/10 Hz tasks; control 100 Hz not 1 kHz | `DEVIATION` | `components/h3-scheduler.md` |
+| H3 scheduler | iNav task priorities | Cooperative scheduler (1 kHz base max); imu 250, sensor-slow 50, nav 100, serial 100, housekeeping 10; control follows `looptime` default 200 Hz; conditional 1 kHz IBUS / 500 Hz Jeti tasks | `DEVIATION` | `components/h3-scheduler.md` |
 | H4 UART/GNSS transport | Runtime serial functions | 3 virtual ports, runtime binding | `DEVIATION` | `components/h4-uart-gnss.md` |
-| H5 PWM | Motor/servo output | 7 PWM outputs, 50 Hz default; no DShot | `DEVIATION` | `components/h5-hal-pwm.md` |
+| H5 PWM | Motor/servo output | Candidate S output model: GY87 12 candidates/12 active cap, NOGYRO 14/12, S3 7; standard PWM only (no DShot/OneShot/MultiShot) | `DEVIATION` | `components/h5-hal-pwm.md` |
 | H6 WS2812/status LED | Optional LED | Project extension | `CUSTOM` | `components/h6-ws2812-status-led.md` |
 | H7 HIL | HITL/SITL | Ported HIL subset; explicit-disconnect session lifetime | `LOCAL-CODE` | `components/h7-inav-hitl.md` |
-| R1 RX abstraction | RX providers | CRSF/IBUS/SBUS/MSP+HIL selection | `DEVIATION` | `components/rx-abstraction.md` |
+| R1 RX abstraction | RX providers | CRSF/IBUS/SBUS/JETIEXBUS + HIL selection; two-instance hot standby; iBUS per-instance state | `DEVIATION` | `components/rx-abstraction.md` |
 | R2 RC modes | 60 boxes, PREARM, KILLSWITCH removal | 16 boxes including PREARM, 40 runtime slots | `DEVIATION` / `LOCAL-CODE` | `components/rc-modes.md` |
 | R3 SBUS | SBUS decode | Local SBUS provider; hardware not revalidated | `UNKNOWN` | `components/rx-sbus.md` |
 | S1 MPU6050 | IMU | MPU-family I2C driver | `DEVIATION` (bus) | `components/s1-mpu6050.md` |
@@ -324,14 +332,14 @@ parity claim.
 | P3 bridge | MSP/CRSF bridge | Local bridge routes | `LOCAL-CODE` | `components/p3-bridge-base.md` |
 | P4 CRSF attitude | CRSF telemetry | Local CRSF attitude/bridge subset | `UNKNOWN` | `components/p4-crsf-attitude.md` |
 | C1 parameter table | iNav settings surface | Custom parameter/PG model; some names are mirrors only | `CUSTOM` / `DEVIATION` | `components/c1-param-table.md` |
-| C2 storage | PG/storage | Version-32 blob, no migration | `CUSTOM` | `components/c2-storage.md` |
+| C2 storage | PG/storage | Current storage version 39, 387 rows, exact-only no migration | `CUSTOM` | `components/c2-storage.md` |
 | C3 calibration | Boot gyro + six-face accel | Boot gyro window; manual six-face accel; arm gates | `LOCAL-CODE` | `components/c3-calibration.md` |
 | C4 mag calibration | Magnetometer calibration | Manual; 30 s/8°; calibrated state gates arm | `LOCAL-CODE` | `components/c4-mag-calibration.md` |
 | O1 PID | PID/FF/iterm | Fixed-point PID; `pidItermLimitPercent` not implemented | `DEVIATION` / `GAP` | `components/o1-pid.md` |
 | O2 mixer | Mixer profiles | Local servo/motor mixer subset | `DEVIATION` | `components/o2-mixer.md` |
 | O3 output layer | Arm/mixer/PWM | 17/23 blockers, emergency override, servo filter; no edge latch | `LOCAL-CODE` / `GAP` | `components/o3-output-layer.md` |
 | O4 failsafe | Failsafe chain | Ported chain; HIL lifetime matches iNav | `LOCAL-CODE` | `components/o4-failsafe.md` |
-| O5 control service | Control law | Fixed-point, 100 Hz; no 1 kHz iNav loop | `DEVIATION` | `components/o5-control-service.md` |
+| O5 control service | Control law | Fixed-point; control rate follows `looptime` (default 5000 us = 200 Hz, 1 kHz ceiling); no iNav 1 kHz loop | `DEVIATION` | `components/o5-control-service.md` |
 | N1 NMEA | GNSS parser | Local NMEA subset | `UNKNOWN` | `components/n1-nmea-parser.md` |
 | N2 UBX config | GNSS configuration | Local UBX subset | `UNKNOWN` | `components/n2-ubx-config.md` |
 | N3 position | Position estimator | Local dead-reckoning subset; no fused INS | `DEVIATION` | `components/n3-position.md` |
@@ -352,7 +360,7 @@ parity claim.
 | `ibus_master_service` | IBUS accessory master | Local 1 kHz master service | `UNKNOWN` | `main/protocol/ibus/ibus_master_service.c` |
 | `sbus output` | SBUS output | Local SBUS output; not bench-validated | `UNKNOWN` | `main/rc/rc_output.c`, `main/protocol/sbus` |
 | `CRSF/IBUS telemetry` | Telemetry | CRSF/IBUS subset; no full frame set | `UNKNOWN` | `main/telemetry/`, `main/bridge/` |
-| OSD layout/render | 167 iNav elements | 29 rendered, 138 blank | **`GAP`** | `osd-renderer-gap.md` |
+| OSD layout/render | 167 iNav elements | 109 rendered, 58 blank (2026-12-29; snapshot had 29) | **`GAP`** | `osd-renderer-gap.md` |
 | HIL/MSP simulator | HITL protocol | Local HIL subset; explicit-disconnect lifetime | `LOCAL-CODE` | `components/h7-inav-hitl.md` |
 
 ## 6. Detailed findings
@@ -402,10 +410,10 @@ The gesture and `ARMING_DISABLED_EMERGENCY_OVERRIDE` mask are implemented. In-fl
 
 ### BL-11 — OSD rendering is partial
 
-`OSD_ITEM_COUNT` is 167; `renderItem()` has 29 `case OSD_*` labels. The other
-138 elements can be positioned and transmitted but render blank. The gap is
-recorded in `osd-renderer-gap.md` (updated 2026-11-19). It is a feature gap,
-not a protocol bug.
+`OSD_ITEM_COUNT` is 167; the 2026-11-19 snapshot counted 29 `case OSD_*`
+labels. Current verification (2026-12-29) records **109** unique cases against
+167 slots; 58 lack a renderer case in this build. See `osd-renderer-gap.md`.
+It remains a feature gap, not a protocol bug.
 
 ### BL-12 — navigation is a fixed-wing subset
 

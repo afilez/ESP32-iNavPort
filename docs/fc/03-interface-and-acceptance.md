@@ -174,7 +174,7 @@ work and never waits on the `b` half.
 |---|---|---|
 | V4-1 | SIL step response recorded per axis, no windup | SIL, UT |
 | V4-2 | every source x channel and both rate signs verified | UT |
-| V4-3 | PWM 50 Hz, 1000-2000 us on all seven outputs | SCOPE |
+| V4-3 | PWM 50 Hz, 1000-2000 us on all active outputs (historical r64 capture covered the fixed seven-output GY87 layout; current mappings use the candidate S plan) | SCOPE |
 | V4-4a | ARM off keeps throttle at 1000 us, ARM on follows the RC throttle, and the aux table switches MANUAL/STAB/NAV | UT, SIL |
 | V4-4b | ARM and mode switch verified on a live RC receiver (optional HIL evidence) | HIL |
 | V4-5 | RC loss and IMU failure to safe output within 100 ms + 20 ms | HIL, UT |

@@ -4,6 +4,14 @@ Status: **implemented on ESP32-C6; ESP32-S3 mapping UNKNOWN; bench validation
 pending.** 本文定义方案、边界与验收条件；实现已落在 ESP32 ADC HAL、battery
 采样、pin_plan 与 CLI/MSP 配置面。
 
+> Currentness note (2026-12-29): ADC pins/CLI/MSP behaviour remains current
+> (C6 logical ADC 1/2 = GPIO0/1; S3 defaults `NONE`), but sections describing
+> the 9-slot `TARGET_OUTPUT_SLOTS` model and `STORAGE_VERSION 34` are historical.
+> Current output mapping is the candidate S model (GY87 12 candidates,
+> NOGYRO 14 candidates with 12 active cap; see
+> `docs/fc/candidate-output-model-design.md`), and current storage is version 39
+> (`docs/fc/components/c2-storage.md`).
+
 引脚是**能力**，不是永久功能：同一固件可以在 ADC 请求启用时把引脚用作 ADC，
 在 ADC 请求关闭时恢复为 PWM。`TARGET_OUTPUT_SLOTS` 是默认 PWM 请求表，不是所有权；
 `pin_plan` 按 **UART=3 > ADC=4 > motor=5 > servo=6** 解析运行时请求。

@@ -542,7 +542,8 @@ These are the **only** delay applications. The project's second application
 Entry: `failsafeUpdateState()` returns immediately when
 `!failsafeIsMonitoring() || failsafeIsSuspended()` (`flight/failsafe.c:402-406`).
 It runs on a 1 ms-scale monotonic clock; in this tree it is called from the
-100 Hz control slot after the RX bridge (`main/fc_main.c:111,830,1758`).
+`control` slot after the RX bridge (`main/fc_main.c`), at the configured
+`looptime` (default 200 Hz).
 
 Local definitions (`flight/failsafe.c:407-412`):
 

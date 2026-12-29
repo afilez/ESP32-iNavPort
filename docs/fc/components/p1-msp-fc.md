@@ -207,14 +207,21 @@ Commands in V1 (payload bytes, no framing):
 
 ### 3.2 Reported output capability (r64)
 
-`FC_C6_GY87` wires seven outputs (`TARGET_OUTPUT_SLOT_COUNT` = 7: GPIO20 motor,
-GPIO19/18/14/9/6/7 servos). The MSP servo counts are not that number; they are
-the logical `MAX_SUPPORTED_SERVOS` ceiling, as in iNav:
+The MSP servo counts are not the physical output count; they are the logical
+`MAX_SUPPORTED_SERVOS` ceiling, as in iNav. Current TARGETs use the candidate S
+output model; `rcOutputCount()` reports the boot-resolved active candidate
+plan, not the fixed legacy slot count:
 
-| Target | wired outputs | `MSP2_INAV_MIXER` byte 8 | `MSP_SERVO_CONFIGURATIONS` |
+| Target | candidate S / active cap | `MSP2_INAV_MIXER` byte 8 | `MSP_SERVO_CONFIGURATIONS` |
 |---|---|---|---|
-| `FC_C6_GY87` | 7 | 16 (`MAX_SUPPORTED_SERVOS`) | 224 bytes (16 × 14) |
+| `FC_C6_GY87` | 12 / 12 | 16 (`MAX_SUPPORTED_SERVOS`) | 224 bytes (16 × 14) |
+| `FC_C6_NOGYRO` | 14 / 12 | 16 | 224 bytes |
+| `FC_S3_GY87` | 7 / 7 | 16 | 224 bytes |
 | targets without the PWM HAL | undefined | 16 | 224 bytes |
+
+Historical r64 note: before the candidate model, `FC_C6_GY87` reported a fixed
+7 wired outputs (`TARGET_OUTPUT_SLOT_COUNT` = 7). That count is superseded by
+the candidate plan.
 
 - `mspFcServoCount()` returns `MAX_SUPPORTED_SERVOS` (16,
   `main/control/mixer.h`), not the board's PWM count. Both `MSP2_INAV_MIXER`
@@ -229,7 +236,7 @@ the logical `MAX_SUPPORTED_SERVOS` ceiling, as in iNav:
   two trailing counts that byte 8 carries on read, so a Configurator round-trip
   of the read value is accepted.
 - `MSP_SERVO` length follows the live outputs (`pwmOutputGetPulses()` is
-  already bounded by `TARGET_PWM_CHANNELS` = 7). `MSP_MOTOR` keeps its fixed
+  bounded by the active candidate plan, max 12). `MSP_MOTOR` keeps its fixed
   eight zero slots because the fixed-wing mixer has no motors, and `MSP_RC`
   reports receiver channels, which are unrelated to output capability.
 
@@ -752,7 +759,7 @@ or `00 <index u16 LE>`; the four iNav Outputs settings are exposed as follows
 - Output capability (r64): `MSP2_INAV_MIXER` byte 8 is 16 on FC_C6_GY87 and
   `MSP_SERVO_CONFIGURATIONS` is 224 bytes, both equal to
   `MAX_SUPPORTED_SERVOS`; the payload is the logical servo ceiling, so the
-  seven wired outputs do not shrink it. `MSP_SET_SERVO_CONFIGURATION` accepts
+  active candidate output count does not shrink it. `MSP_SET_SERVO_CONFIGURATION` accepts
   channels 0..15 but rejects channel 16 and slot 8. `mspFcWriteInavMixer()` has
   no per-target shape.
 - `MSP2_INAV_SERVO_MIXER`: both factory profiles are empty, so the 384-byte
