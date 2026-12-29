@@ -44,6 +44,7 @@
 
 typedef struct {
     bool initialized;
+    bool started;
     uint8_t channels;
     uint16_t minPulseUs;
     uint16_t maxPulseUs;
@@ -169,7 +170,16 @@ static bool initLedc(void)
         if (ledc_channel_config(&channel) != ESP_OK) {
             return false;
         }
+        if (ledc_stop(PWM_LEDC_MODE, (ledc_channel_t)ch, 0) != ESP_OK) {
+            return false;
+        }
         s_pwm.ledcUsed[ch] = true;
+    }
+    for (uint8_t timer = 0; timer < PWM_LEDC_TIMERS; timer++) {
+        if (s_pwm.periodUs[timer] != 0u &&
+            ledc_timer_pause(PWM_LEDC_MODE, (ledc_timer_t)timer) != ESP_OK) {
+            return false;
+        }
     }
     return true;
 }
@@ -228,12 +238,12 @@ static bool initMcpwmGenerator(uint8_t operatorIndex, uint8_t generatorIndex,
                              &s_pwm.comparators[index]) != ESP_OK) {
         return false;
     }
-    if (mcpwm_comparator_set_compare_value(s_pwm.comparators[index],
-                                           (uint32_t)s_pwm.minPulseUs) != ESP_OK) {
-        return false;
-    }
     if (mcpwm_new_generator(s_pwm.operators[operatorIndex], &generatorConfig,
                             &s_pwm.generators[index]) != ESP_OK) {
+        return false;
+    }
+    if (mcpwm_generator_set_force_level(s_pwm.generators[index], 0, false) !=
+        ESP_OK) {
         return false;
     }
     if (mcpwm_generator_set_action_on_timer_event(
@@ -313,16 +323,6 @@ static bool initMcpwmOperator(uint8_t operatorIndex)
         }
     }
 
-    if (mcpwm_timer_enable(s_pwm.timers[operatorIndex]) != ESP_OK) {
-        deinitMcpwmOperator(operatorIndex);
-        return false;
-    }
-    s_pwm.mcpwmEnabled[operatorIndex] = true;
-    if (mcpwm_timer_start_stop(s_pwm.timers[operatorIndex],
-                               MCPWM_TIMER_START_NO_STOP) != ESP_OK) {
-        deinitMcpwmOperator(operatorIndex);
-        return false;
-    }
     return true;
 }
 
@@ -435,7 +435,71 @@ bool halPwmInit(const hal_pwm_config_t *cfg)
         return false;
     }
 
+    s_pwm.started = false;
     s_pwm.initialized = true;
+    return true;
+}
+
+static bool startLedc(void)
+{
+    for (uint8_t timer = 0; timer < PWM_LEDC_TIMERS; timer++) {
+        if (s_pwm.periodUs[timer] == 0u) {
+            continue;
+        }
+        if (ledc_timer_pause(PWM_LEDC_MODE, (ledc_timer_t)timer) != ESP_OK ||
+            ledc_timer_rst(PWM_LEDC_MODE, (ledc_timer_t)timer) != ESP_OK) {
+            return false;
+        }
+    }
+    for (uint8_t ch = 0; ch < PWM_LEDC_CHANNELS; ch++) {
+        if (s_pwm.ledcUsed[ch] &&
+            ledc_update_duty(PWM_LEDC_MODE, (ledc_channel_t)ch) != ESP_OK) {
+            return false;
+        }
+    }
+    for (uint8_t timer = 0; timer < PWM_LEDC_TIMERS; timer++) {
+        if (s_pwm.periodUs[timer] != 0u &&
+            ledc_timer_resume(PWM_LEDC_MODE, (ledc_timer_t)timer) != ESP_OK) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool startMcpwm(void)
+{
+    for (uint8_t operatorIndex = 0; operatorIndex < PWM_MCPWM_OPERATORS;
+         operatorIndex++) {
+        if (s_pwm.timers[operatorIndex] == NULL) {
+            continue;
+        }
+        if (!s_pwm.mcpwmEnabled[operatorIndex]) {
+            if (mcpwm_timer_enable(s_pwm.timers[operatorIndex]) != ESP_OK) {
+                return false;
+            }
+            s_pwm.mcpwmEnabled[operatorIndex] = true;
+        }
+        if (mcpwm_timer_start_stop(s_pwm.timers[operatorIndex],
+                                   MCPWM_TIMER_START_NO_STOP) != ESP_OK) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool halPwmStart(void)
+{
+    if (!s_pwm.initialized) {
+        return false;
+    }
+    if (s_pwm.started) {
+        return true;
+    }
+    if (!startLedc() || !startMcpwm()) {
+        halPwmDeinit();
+        return false;
+    }
+    s_pwm.started = true;
     return true;
 }
 
@@ -503,4 +567,5 @@ void halPwmDeinit(void)
         }
     }
     s_pwm.initialized = false;
+    s_pwm.started = false;
 }

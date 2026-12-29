@@ -389,6 +389,7 @@ void test_init_failure_returns_false_and_writes_nothing(void)
 
     mockPwmFailLedcTimer();
     TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_FALSE(rcOutputStart());
 
     makeChannels(&channels, 2000, 1600);
     processManual(&channels);
@@ -1378,16 +1379,57 @@ static void test_claimed_candidates_skip_and_later_slots_remain_active(void)
         TEST_ASSERT_TRUE(mockPwmConfiguredLedc(channel));
         TEST_ASSERT_EQUAL_INT(s_candidatePins[channel],
                               mockPwmLedcPin(channel));
+        TEST_ASSERT_FALSE(mockPwmLedcEnabled(channel));
+        TEST_ASSERT_TRUE(mockPwmLedcTimerPaused(
+            (uint8_t)mockPwmLedcTimerIndex(channel)));
     }
     TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(0));
     TEST_ASSERT_EQUAL_INT(s_candidatePins[6], mockPwmMcpwmPin(0));
+    TEST_ASSERT_FALSE(mockPwmMcpwmRunning(0));
     TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(1));
     TEST_ASSERT_EQUAL_INT(s_candidatePins[7], mockPwmMcpwmPin(1));
+    TEST_ASSERT_FALSE(mockPwmMcpwmRunning(1));
 
     pwmOutputSetSlotUs(6u, 1500);
     TEST_ASSERT_EQUAL_UINT16(1500, mockPwmMcpwmCompare(0));
     pwmOutputSetSlotUs(7u, 1500);
     TEST_ASSERT_EQUAL_UINT16(1500, mockPwmMcpwmCompare(1));
+    TEST_ASSERT_FALSE(mockPwmMcpwmRunning(0));
+    TEST_ASSERT_FALSE(mockPwmMcpwmRunning(1));
+
+    TEST_ASSERT_TRUE(rcOutputStart());
+    TEST_ASSERT_TRUE(rcOutputStart());
+    for (uint8_t channel = 0; channel < 6u; ++channel) {
+        TEST_ASSERT_TRUE(mockPwmLedcEnabled(channel));
+        TEST_ASSERT_FALSE(mockPwmLedcTimerPaused(
+            (uint8_t)mockPwmLedcTimerIndex(channel)));
+    }
+    TEST_ASSERT_TRUE(mockPwmMcpwmRunning(0));
+    TEST_ASSERT_TRUE(mockPwmMcpwmRunning(1));
+}
+
+static void test_outputs_stay_inactive_until_rc_output_start(void)
+{
+    rcChannels_t channels;
+
+    for (uint8_t channel = 0; channel < FC_ACTIVE_OUTPUTS; channel++) {
+        TEST_ASSERT_FALSE(mockPwmLedcEnabled(channel));
+        TEST_ASSERT_TRUE(mockPwmLedcTimerPaused(
+            (uint8_t)mockPwmLedcTimerIndex(channel)));
+    }
+
+    makeChannels(&channels, 1000, 1000);
+    processManual(&channels);
+    for (uint8_t channel = 0; channel < FC_ACTIVE_OUTPUTS; channel++) {
+        TEST_ASSERT_FALSE(mockPwmLedcEnabled(channel));
+    }
+
+    TEST_ASSERT_TRUE(rcOutputStart());
+    for (uint8_t channel = 0; channel < FC_ACTIVE_OUTPUTS; channel++) {
+        TEST_ASSERT_TRUE(mockPwmLedcEnabled(channel));
+        TEST_ASSERT_FALSE(mockPwmLedcTimerPaused(
+            (uint8_t)mockPwmLedcTimerIndex(channel)));
+    }
 }
 
 static uartFrameFormat_t sbusFrame8e2(void)
@@ -2160,6 +2202,7 @@ int main(void)
     RUN_TEST(test_pwm_output_init_applies_motor_rate_parameter);
     RUN_TEST(test_pwm_output_refuses_non_standard_motor_protocol);
     RUN_TEST(test_claimed_candidates_skip_and_later_slots_remain_active);
+    RUN_TEST(test_outputs_stay_inactive_until_rc_output_start);
     RUN_TEST(test_sbus_output_follows_servo_values_and_failsafe);
     RUN_TEST(test_pwm_protocol_does_not_update_sbus);
     RUN_TEST(test_pure_sbus_has_no_hardware_output_requirement);

@@ -44,6 +44,8 @@ References: `src/main/fc/rc_modes.h:29` (`BOXARM`),
 
 ```c
 bool rcOutputInit(void);
+bool rcOutputStart(void);
+void rcOutputStop(void);
 
 void rcOutputProcess(const rcChannels_t *rc,
                      const controlSetpoint_t *ctl,
@@ -139,6 +141,14 @@ Mode dispatch:
   clamp runs. `s_servoSlots[]` excludes `OUTPUT_DOMAIN_MOTOR`, so motor slots
   never enter the filter.
 - Only this module calls `pwmOutputSetChannelUs`.
+- Boot output gating: `rcOutputInit()` validates the frozen plan, calls
+  `pwmOutputInit()` with the HAL held inactive, and preloads the disarmed
+  motor/servo pulses. Hardware PWM timers are started only by
+  `rcOutputStart()`, which `fcMain()` calls after all boot initialization and
+  scheduler task registration, immediately before `schedulerStart()`. If
+  `schedulerStart()` fails, `fcMain()` calls `rcOutputStop()` so no PWM is
+  emitted while the system is not running. A failed `rcOutputStart()` leaves
+  all outputs disabled and keeps arming blocked through `PWM_OUTPUT_ERROR`.
 - Output capability: all current TARGETs use the **candidate S output model**
   (`TARGET_OUTPUT_MODEL_CANDIDATE_S = 1`, `main/pwm/output_candidate.*` and
   `output_model.*`). The boot-resolved `outputCandidatePlan_t` is frozen for
@@ -175,7 +185,9 @@ References: `src/main/fc/rc_modes.h:29`, `src/main/fc/rc_controls.c:213`,
 - Invalid range setting (outside 500..2500 or `min >= max`): rejected, the
   previous range stays active.
 - `rcOutputBuildManualSetpoint(NULL, out)` sets `valid = false`.
-- PWM init failure: `rcOutputInit` returns `false`; `fcMain` logs and stops.
+- PWM init failure: `rcOutputInit` returns `false`; `fcMain` logs and continues
+  with output writes disabled. PWM start failure: `rcOutputStart` returns
+  `false`, deinitializes the HAL and leaves outputs disabled.
 
 ## 6. Resource budget
 

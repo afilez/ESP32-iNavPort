@@ -2186,7 +2186,11 @@ void fcMain(void)
     (void)schedulerRegister("housekeeping", FC_HOUSEKEEPING_HZ,
                             SCHEDULER_PRIORITY_HIGH, housekeepingSlot, NULL);
 
+    if (!rcOutputStart()) {
+        FC_LOG_ERROR("PWM output start failed; outputs remain disabled\n");
+    }
     if (!schedulerStart()) {
+        rcOutputStop();
         for (;;) {
             platformDelayMs(1000U);
         }

@@ -28,6 +28,17 @@
 
 bool rcOutputInit(void);
 
+/*
+ * Start hardware PWM generation. Called once after boot initialization has
+ * completed and rcOutputInit() has preloaded the disarmed pulses; before this
+ * call the HAL emits no PWM. Returns false when output init failed or start
+ * could not be completed (outputs are then left disabled).
+ */
+bool rcOutputStart(void);
+
+/* Stop PWM generation and disable further output writes (boot abort path). */
+void rcOutputStop(void);
+
 /* Bind the cached servo_protocol value before boot-only SBUS setup. */
 void rcOutputBindServoProtocol(void);
 
@@ -77,7 +88,10 @@ void rcOutputForceDisarm(void);
  * a simulator session can never arm or keep outputs live.  Called by hil.c. */
 void rcOutputHilSetActive(bool active);
 
-/* True only when the boot PWM init completed and output writes are enabled. */
+/*
+ * True once the boot output layer has initialized and output writes are
+ * enabled. Hardware PWM generation remains stopped until rcOutputStart().
+ */
 bool rcOutputOutputsReady(void);
 
 /* PWM pool size installed at init from the target pin-resource table. */

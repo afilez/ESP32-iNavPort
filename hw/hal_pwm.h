@@ -35,6 +35,11 @@ typedef struct {
     const hal_pwm_output_t *outputs;
 } hal_pwm_config_t;
 
+/*
+ * Configure channels and pins with PWM generation held inactive. Pulses set
+ * before halPwmStart() are preloaded and are not emitted until that call.
+ */
 bool halPwmInit(const hal_pwm_config_t *cfg);
 void halPwmSetPulseUs(uint8_t channel, uint16_t pulseUs);
+bool halPwmStart(void);
 void halPwmDeinit(void);

@@ -256,6 +256,12 @@ static void test_empty_configuration_is_invalid(void)
 
     TEST_ASSERT_FALSE(fcBridgeGetChannels()->valid);
     TEST_ASSERT_EQUAL_UINT8(RC_CHANNEL_COUNT, fcBridgeGetChannels()->count);
+    for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
+        TEST_ASSERT_EQUAL_UINT16(0,
+                                 fcBridgeGetChannels()->channel[i].raw);
+        TEST_ASSERT_EQUAL_UINT16(0,
+                                 fcBridgeGetChannels()->channel[i].data);
+    }
 }
 
 static void test_process_callback_precedes_channel_read(void)

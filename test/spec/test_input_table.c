@@ -286,6 +286,37 @@ static void test_gvar_slots_are_clamped_to_pm_1000(void)
     TEST_ASSERT_EQUAL_INT16(321, input[INPUT_GVAR_4]);
 }
 
+static void test_zero_and_missing_rc_channels_use_neutral_mixer_inputs(void)
+{
+    memset(&s_rc, 0, sizeof(s_rc));
+    s_rc.count = RC_CHANNEL_COUNT;
+    memset(&s_ctl, 0, sizeof(s_ctl));
+    s_ctl.valid = true;
+    s_ctl.axesValid = true;
+
+    inputTableBuild(&s_rc, &s_ctl);
+
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_RC_ROLL]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_RC_PITCH]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_RC_YAW]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_RC_THROTTLE]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_RC_CH5]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_RC_CH16]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_STABILIZED_ROLL]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_STABILIZED_PITCH]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_STABILIZED_YAW]);
+    TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_STABILIZED_THROTTLE]);
+
+    s_rc.channel[RC_CHANNEL_THROTTLE].data = 1000;
+    inputTableBuild(&s_rc, &s_ctl);
+    TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_RC_THROTTLE]);
+
+    s_rc.count = 0;
+    inputTableBuild(&s_rc, &s_ctl);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_RC_ROLL]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_RC_THROTTLE]);
+}
+
 static void test_control_get_limits(void)
 {
     q16_t rollDeg;
@@ -327,6 +358,7 @@ int main(void)
     RUN_TEST(test_throttle_three_point);
     RUN_TEST(test_max_and_plus_minus_slots);
     RUN_TEST(test_gvar_slots_are_clamped_to_pm_1000);
+    RUN_TEST(test_zero_and_missing_rc_channels_use_neutral_mixer_inputs);
     RUN_TEST(test_control_get_limits);
     RUN_TEST(test_input_table_get_bounds);
     return UNITY_END();

@@ -33,7 +33,8 @@ on that instance's runtime (iNav 7.1.0-RC1 `src/main/rx/rx.c:183-265`).
   instance; all instances invalid means `valid == false` (global failsafe).
 - Run up to two receiver instances, optionally the same protocol, with the
   local fork's priority, failsafe-channel window and 200 ms anti-flap rule.
-- Clamp channel reads and report an index beyond the published count as 0.
+- Clamp channel reads; a zero or missing slot resolves to the iNav neutral
+  default (1500 us; throttle 1000 us).
 - Keep the canonical AERT order on channel indices 0..3 and map auxiliary
   index `N` onto channel `NON_AUX_CHANNEL_COUNT + N`.
 
@@ -56,7 +57,7 @@ output. `rxServiceJeti()`/`jetiTelemProcess()` run in the conditional 500 Hz
 | `rxConfig_t` | `provider`, `uartPort`, `baud`, `invertRx`, `invertSupported`, `failsafeChannel`, `failsafeMinUs`, `failsafeMaxUs` | resolved per-instance configuration |
 | `rxRuntimeConfig_t` | `channelCount`, `rxSignalTimeoutMs`, `rcReadRawFn`, `rcFrameStatusFn`, `rcProcessFrameFn`, `rcGetLinkQualityFn`, `instanceIndex`, `provider`, `uartPort`, `baud`, `frameData` | per-instance runtime (iNav 7.1.0-RC1 `rx.h:167-180` plus the fork's `protocolInstanceIndex`) |
 | `rxRuntimeState_t` | `provider`, `uartPort`, `baud`, `channelCount`, `valid`, `lastUpdateMs`, `linkQuality`, `activeInstance` | summary of the published snapshot |
-| `rcChannels_t` | `us[16]`, `count`, `valid`, `lastUpdateMs`, `linkQuality` | shared snapshot (`main/rc/rc_channels.h`) |
+| `rcChannels_t` | `channel[16]` (`rcChannel_t{raw,data,expiresAt}`), `count`, `valid`, `lastUpdateMs`, `linkQuality` | shared snapshot (`main/rc/rc_channels.h`) |
 
 ```c
 bool rxApplyConfig(const portConfig_t *cfg);
@@ -76,9 +77,9 @@ the two static instances, mirroring the fork's `rxRuntimeConfig` /
 `RX_FRAME_PROCESSING_REQUIRED`.
 
 `rxGetChannelValue()` is 0-based: values below 1000 us read as 1000, values
-above 2000 us read as 2000, and an index at or beyond the published channel
-count reads as 0. `rxGetChannels()` and `rxGetRuntimeState()` never return
-`NULL`.
+above 2000 us read as 2000, and a zero/missing slot resolves to the iNav
+neutral default (1500 us; throttle 1000 us). `rxGetChannels()` and
+`rxGetRuntimeState()` never return `NULL`.
 
 `NON_AUX_CHANNEL_COUNT` is 4. AERT occupy channel indices 0..3; auxiliary
 channel `N` (0-based) is channel `NON_AUX_CHANNEL_COUNT + N`, so aux 0 is
@@ -91,7 +92,7 @@ channel 4.
 | `rxConfig_t.provider` | `rxProvider_e` | `RX_PROVIDER_CRSF` (1) | `RX_PROVIDER_SBUS` (3) | 1 enum value | `RX_PROVIDER_NONE` and any value outside the enum are rejected by `rxApplyConfig()`; the compiled TARGET binding is installed and the call returns false |
 | `rxConfig_t.uartPort` | `uint8_t` virtual UART port | 0 | 2 | 1 port | virtual ids 0..2 are accepted (0/1 = first/second UART, 2 = target third UART: LP UART on C6); only `>= PORT_CONFIG_PORT_COUNT` is rejected. Whether the port can open and carry the provider stream is decided by the runtime open result |
 | `rxConfig_t.invertRx` | `bool` | false | true | 1 | `true` with `RX_PROVIDER_SBUS` is rejected when the resolved port reports `invertSupported == false`; `true` with CRSF or IBUS is accepted and ignored |
-| `channelCount` | `uint8_t` channels | 0 | 16 | 1 channel | every provider publishes 16 after a successful init; with no driver selected the count stays 0. IBUS is clamped to 16 (`count == 0` from the slave defaults to 16, a larger count is clamped). An index `>= channelCount` reads as 0 |
+| `channelCount` | `uint8_t` channels | 0 | 16 | 1 channel | every provider publishes 16 after a successful init; with no driver selected the count stays 0. IBUS is clamped to 16 (`count == 0` from the slave defaults to 16, a larger count is clamped). An index `>= channelCount` reads the neutral default (1500 us; throttle 1000 us) |
 | channel value | `uint16_t` us | 1000 | 2000 | 1 us | values below 1000 read as 1000, values above 2000 read as 2000; `rc_output` therefore never sees a pulse outside 1000..2000 us |
 | CRSF raw channel | `uint16_t` 11-bit wire value | 172 | 1811 | 1 raw unit (linear, rounded) | the wire carries 0..2047; `<= 172` maps to 1000 us, `>= 1811` maps to 2000 us, otherwise linear onto 1000..2000 us with rounding |
 | SBUS raw channel | `uint16_t` 11-bit wire value | 172 | 1811 | 1 raw unit (linear, rounded) | identical band and clamp as CRSF; a frame that delivers fewer than 16 channels fills the rest with 1000 us |

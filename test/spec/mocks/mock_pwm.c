@@ -15,11 +15,13 @@ typedef struct {
 } mock_obj_t;
 
 static bool s_ledcConfigured[MOCK_PWM_LEDC_CHANNELS];
+static bool s_ledcEnabled[MOCK_PWM_LEDC_CHANNELS];
 static int s_ledcPin[MOCK_PWM_LEDC_CHANNELS];
 static uint32_t s_ledcDuty[MOCK_PWM_LEDC_CHANNELS];
 static int s_ledcTimerOfChannel[MOCK_PWM_LEDC_CHANNELS];
 
 static bool s_ledcTimerConfigured[MOCK_PWM_LEDC_TIMERS];
+static bool s_ledcTimerPaused[MOCK_PWM_LEDC_TIMERS];
 static uint32_t s_ledcFrequency[MOCK_PWM_LEDC_TIMERS];
 static uint8_t s_ledcResolution[MOCK_PWM_LEDC_TIMERS];
 
@@ -72,10 +74,12 @@ static mock_obj_t *freeObject(mock_obj_t *objects, int count)
 void mockPwmReset(void)
 {
     memset(s_ledcConfigured, 0, sizeof(s_ledcConfigured));
+    memset(s_ledcEnabled, 0, sizeof(s_ledcEnabled));
     memset(s_ledcPin, 0, sizeof(s_ledcPin));
     memset(s_ledcDuty, 0, sizeof(s_ledcDuty));
     memset(s_ledcTimerOfChannel, 0xFF, sizeof(s_ledcTimerOfChannel));
     memset(s_ledcTimerConfigured, 0, sizeof(s_ledcTimerConfigured));
+    memset(s_ledcTimerPaused, 0, sizeof(s_ledcTimerPaused));
     memset(s_ledcFrequency, 0, sizeof(s_ledcFrequency));
     memset(s_ledcResolution, 0, sizeof(s_ledcResolution));
     memset(s_mcpwmConfigured, 0, sizeof(s_mcpwmConfigured));
@@ -121,6 +125,16 @@ void mockPwmFailMcpwm(void)
 bool mockPwmConfiguredLedc(uint8_t channel)
 {
     return channel < MOCK_PWM_LEDC_CHANNELS && s_ledcConfigured[channel];
+}
+
+bool mockPwmLedcEnabled(uint8_t channel)
+{
+    return channel < MOCK_PWM_LEDC_CHANNELS && s_ledcEnabled[channel];
+}
+
+bool mockPwmLedcTimerPaused(uint8_t timer)
+{
+    return timer < MOCK_PWM_LEDC_TIMERS && s_ledcTimerPaused[timer];
 }
 
 int mockPwmLedcPin(uint8_t channel)
@@ -249,6 +263,15 @@ esp_err_t gpio_reset_pin(gpio_num_t pin)
     if (pin >= 0 && pin < 32) {
         s_gpioSeen[pin] = true;
     }
+    for (uint8_t ch = 0; ch < MOCK_PWM_LEDC_CHANNELS; ch++) {
+        if (s_ledcConfigured[ch] && s_ledcPin[ch] == (int)pin) {
+            s_ledcConfigured[ch] = false;
+            s_ledcEnabled[ch] = false;
+            s_ledcPin[ch] = 0;
+            s_ledcDuty[ch] = 0;
+            LEDC.channel_group[0].channel[ch].duty.duty = 0;
+        }
+    }
     s_gpioResets++;
     return ESP_OK;
 }
@@ -262,9 +285,35 @@ esp_err_t ledc_timer_config(const ledc_timer_config_t *config)
         uint8_t timer = (uint8_t)config->timer_num;
 
         s_ledcTimerConfigured[timer] = true;
+        s_ledcTimerPaused[timer] = false;
         s_ledcFrequency[timer] = config->freq_hz;
         s_ledcResolution[timer] = (uint8_t)config->duty_resolution;
     }
+    return ESP_OK;
+}
+
+esp_err_t ledc_timer_pause(ledc_mode_t speed_mode, ledc_timer_t timer_sel)
+{
+    (void)speed_mode;
+    if (timer_sel >= 0 && timer_sel < MOCK_PWM_LEDC_TIMERS) {
+        s_ledcTimerPaused[timer_sel] = true;
+    }
+    return ESP_OK;
+}
+
+esp_err_t ledc_timer_resume(ledc_mode_t speed_mode, ledc_timer_t timer_sel)
+{
+    (void)speed_mode;
+    if (timer_sel >= 0 && timer_sel < MOCK_PWM_LEDC_TIMERS) {
+        s_ledcTimerPaused[timer_sel] = false;
+    }
+    return ESP_OK;
+}
+
+esp_err_t ledc_timer_rst(ledc_mode_t speed_mode, ledc_timer_t timer_sel)
+{
+    (void)speed_mode;
+    (void)timer_sel;
     return ESP_OK;
 }
 
@@ -276,6 +325,7 @@ esp_err_t ledc_channel_config(const ledc_channel_config_t *config)
             return ESP_FAIL;
         }
         s_ledcConfigured[channel] = true;
+        s_ledcEnabled[channel] = true;
         s_ledcPin[channel] = config->gpio_num;
         s_ledcDuty[channel] = config->duty;
         LEDC.channel_group[0].channel[channel].duty.duty =
@@ -299,7 +349,9 @@ esp_err_t ledc_set_duty(ledc_mode_t speed_mode, ledc_channel_t channel, uint32_t
 esp_err_t ledc_update_duty(ledc_mode_t speed_mode, ledc_channel_t channel)
 {
     (void)speed_mode;
-    (void)channel;
+    if (channel >= 0 && channel < MOCK_PWM_LEDC_CHANNELS) {
+        s_ledcEnabled[channel] = true;
+    }
     return ESP_OK;
 }
 
@@ -308,7 +360,7 @@ esp_err_t ledc_stop(ledc_mode_t speed_mode, ledc_channel_t channel, uint32_t idl
     (void)speed_mode;
     (void)idle_level;
     if (channel >= 0 && channel < MOCK_PWM_LEDC_CHANNELS) {
-        s_ledcConfigured[channel] = false;
+        s_ledcEnabled[channel] = false;
         s_ledcDuty[channel] = 0;
         LEDC.channel_group[0].channel[channel].duty.duty = 0;
         s_ledcStops++;
@@ -337,6 +389,7 @@ esp_err_t mcpwm_del_timer(mcpwm_timer_handle_t timer)
 {
     for (int i = 0; i < MOCK_PWM_MCPWM_CHANNELS; i++) {
         if (&s_timers[i] == timer) {
+            s_mcpwmRunning[i] = false;
             s_timers[i].used = false;
         }
     }
@@ -527,5 +580,14 @@ esp_err_t mcpwm_generator_set_action_on_compare_event(
 {
     (void)gen;
     (void)action;
+    return ESP_OK;
+}
+
+esp_err_t mcpwm_generator_set_force_level(mcpwm_gen_handle_t gen,
+                                          int level, bool hold_on)
+{
+    (void)gen;
+    (void)level;
+    (void)hold_on;
     return ESP_OK;
 }

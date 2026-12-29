@@ -14,6 +14,8 @@ void mockPwmFailLedcChannel(uint8_t channel);
 void mockPwmFailMcpwm(void);
 
 bool mockPwmConfiguredLedc(uint8_t channel);
+bool mockPwmLedcEnabled(uint8_t channel);
+bool mockPwmLedcTimerPaused(uint8_t timer);
 int mockPwmLedcPin(uint8_t channel);
 uint32_t mockPwmLedcDuty(uint8_t channel);
 int mockPwmLedcTimerIndex(uint8_t channel);

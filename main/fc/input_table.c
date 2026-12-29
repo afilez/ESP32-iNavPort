@@ -57,12 +57,20 @@ static int16_t inputThrottleToDomain(q15_t axis)
     return (int16_t)(throttle - INPUT_SCALE_UNIT);
 }
 
+/*
+ * A zero or missing RC slot means "no valid signal", not a low throttle.  Mixer
+ * direct RC inputs use the neutral 1500 us pass (d760040), while an explicit
+ * frame value of 1000 us on throttle remains 1000 us.
+ */
 static uint16_t inputChannelUs(const rcChannels_t *rc, uint8_t index)
 {
-    if (index >= rc->count) {
+    uint16_t value;
+
+    if (rc == NULL || index >= rc->count) {
         return RC_CHANNEL_CENTER_US;
     }
-    return rc->channel[index].data;
+    value = rc->channel[index].data;
+    return value != 0u ? value : RC_CHANNEL_CENTER_US;
 }
 
 static int16_t inputRcDomain(const rcChannels_t *rc, uint8_t index)

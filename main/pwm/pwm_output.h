@@ -4,6 +4,11 @@
 #include <stdint.h>
 
 bool pwmOutputInit(void);
+/*
+ * Start hardware PWM generation after the output layer has preloaded its
+ * disarmed pulses. pwmOutputInit() alone leaves all channels inactive.
+ */
+bool pwmOutputStart(void);
 void pwmOutputSetAllUs(uint16_t pulseUs);
 void pwmOutputSetChannelUs(uint8_t channel, uint16_t pulseUs);
 void pwmOutputSetSlotUs(uint8_t slot, uint16_t pulseUs);

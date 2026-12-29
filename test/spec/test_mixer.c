@@ -1115,6 +1115,33 @@ static void test_mmix_failsafe_clamps_both_directions_to_min_command(void)
     stateFlags = savedState;
 }
 
+static void test_no_signal_frame_uses_neutral_defaults(void)
+{
+    servoMixer_t rules[4] = {
+        rule(0, INPUT_STABILIZED_ROLL, 100, 0, -1),
+        rule(1, INPUT_RC_CH5, 100, 0, -1),
+        rule(2, INPUT_RC_THROTTLE, 100, 0, -1),
+        rule(3, INPUT_STABILIZED_THROTTLE, 100, 0, -1),
+    };
+    rcChannels_t rc;
+    controlSetpoint_t ctl;
+    uint16_t out[4];
+
+    install(rules, 4);
+    memset(&rc, 0, sizeof(rc));
+    rc.count = RC_CHANNEL_COUNT;
+    memset(&ctl, 0, sizeof(ctl));
+    ctl.valid = true;
+    ctl.axesValid = true;
+
+    mixerApply(&rc, &ctl, out, 4u, 0u, false);
+
+    TEST_ASSERT_EQUAL_UINT16(1500, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(1500, out[1]);
+    TEST_ASSERT_EQUAL_UINT16(1500, out[2]);
+    TEST_ASSERT_EQUAL_UINT16(1000, out[3]);
+}
+
 static void test_mixer_active_snapshot_freeze_config_view_and_reboot(void)
 {
     servoMixer_t rules[2] = {
@@ -1248,6 +1275,7 @@ int main(void)
     RUN_TEST(test_mmix_reversible_ignores_throttle_scale_and_motorstop);
     RUN_TEST(test_mmix_idle_cache_tracks_profile_and_bit_changes);
     RUN_TEST(test_mmix_failsafe_clamps_both_directions_to_min_command);
+    RUN_TEST(test_no_signal_frame_uses_neutral_defaults);
     RUN_TEST(test_mixer_active_snapshot_freeze_config_view_and_reboot);
     RUN_TEST(test_mixer_armed_guard_rejects_before_mutation);
     return UNITY_END();

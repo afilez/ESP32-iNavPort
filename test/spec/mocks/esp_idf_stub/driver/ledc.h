@@ -73,6 +73,9 @@ typedef struct {
 } ledc_channel_config_t;
 
 esp_err_t ledc_timer_config(const ledc_timer_config_t *config);
+esp_err_t ledc_timer_pause(ledc_mode_t speed_mode, ledc_timer_t timer_sel);
+esp_err_t ledc_timer_resume(ledc_mode_t speed_mode, ledc_timer_t timer_sel);
+esp_err_t ledc_timer_rst(ledc_mode_t speed_mode, ledc_timer_t timer_sel);
 esp_err_t ledc_channel_config(const ledc_channel_config_t *config);
 esp_err_t ledc_set_duty(ledc_mode_t speed_mode, ledc_channel_t channel, uint32_t duty);
 esp_err_t ledc_update_duty(ledc_mode_t speed_mode, ledc_channel_t channel);

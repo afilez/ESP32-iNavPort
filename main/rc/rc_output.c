@@ -816,6 +816,27 @@ bool rcOutputInit(void)
     return true;
 }
 
+bool rcOutputStart(void)
+{
+    if (!s_initialized || !s_outputReady) {
+        return false;
+    }
+    if (!pwmOutputStart()) {
+        pwmOutputDeinit();
+        s_outputReady = false;
+        return false;
+    }
+    return true;
+}
+
+void rcOutputStop(void)
+{
+    pwmOutputDeinit();
+    s_initialized = false;
+    s_outputReady = false;
+    s_armed = false;
+}
+
 uint8_t rcOutputCount(void)
 {
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
@@ -1347,6 +1368,8 @@ void rcOutputHilSetActive(bool active)
 #else
 
 bool rcOutputInit(void) { return true; }
+bool rcOutputStart(void) { return false; }
+void rcOutputStop(void) {}
 FC_HOT_CODE void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
                      outputMode_t mode, uint32_t dtUs)
 {

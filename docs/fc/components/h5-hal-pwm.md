@@ -19,7 +19,12 @@ Contract (existing behaviour, plus the range setting):
 - Per-channel pulse width in microseconds, clamped to the active
   `[minPulseUs, maxPulseUs]` supplied in the configuration. The HAL never
   assumes 1000..2000 us; that pair is only the default value of the setting.
-- `halPwmInit` / `halPwmSetPulseUs` / `halPwmDeinit`.
+- `halPwmInit` / `halPwmSetPulseUs` / `halPwmStart` / `halPwmDeinit`.
+- `halPwmInit` configures pins/peripherals with generation inactive: LEDC
+  channels are disabled with idle low and timers paused; MCPWM generators are
+  forced low and timers remain disabled. `halPwmSetPulseUs` preloads desired
+  values without emitting pulses; `halPwmStart` enables/starts all active
+  timers after the output layer has preloaded its disarmed values.
 - `halPwmInit` validates the configured range against 500..2500 us.
 
 ## 3. Interface
@@ -43,6 +48,7 @@ typedef struct {
 
 bool halPwmInit(const hal_pwm_config_t *cfg);
 void halPwmSetPulseUs(uint8_t channel, uint16_t pulseUs);
+bool halPwmStart(void);
 void halPwmDeinit(void);
 ```
 
@@ -82,12 +88,18 @@ frame is 20000 us, so a 2500 us pulse still fits.
 - The HAL clamps out-of-range pulses instead of rejecting them.
 - Range validation (500..2500) is part of this contract; the current driver only
   rejects `minPulseUs > maxPulseUs` and `maxPulseUs > periodUs`.
-- `halPwmDeinit` stops channels and resets pins.
+- No PWM pulses are generated between `halPwmInit` and `halPwmStart`; the
+  compare value used by the first MCPWM period is the value preloaded through
+  `halPwmSetPulseUs`, never an initial `minPulseUs` placeholder.
+- `halPwmStart` is idempotent; failure stops and deinitializes all channels.
+- `halPwmDeinit` stops channels, clears timers/generators and resets pins.
 
 ## 5. Error handling
 
 `halPwmInit` returns `false` on invalid config or driver error. Per-channel
-set is a no-op for an uninitialised channel.
+set is a no-op for an uninitialised channel. `halPwmStart` returns `false` when
+not initialized or when a timer/channel start fails; a failed start leaves the
+outputs deinitialized and inactive.
 
 ## 6. Resource budget
 
@@ -101,7 +113,9 @@ set is a no-op for an uninitialised channel.
 - Existing behaviour covered by scope measurement: historical GY87 7-output
   scope capture at 50 Hz and the default 1000..2000 us range; current candidate
   mappings are host-tested, with board/scope re-validation pending.
-- `test_rc_output` exercises the output path through `pwm_output`.
+- `test_rc_output` exercises the output path through `pwm_output`, including
+  LEDC/MCPWM remaining disabled while pulses are preloaded and starting only
+  after `rcOutputStart()` / `halPwmStart()`.
 - Contract: `halPwmInit` accepts 500/2500 and rejects 499/2501 and 500/2500
   swapped.
 - Failing input: `halPwmSetPulseUs` with 0 us or 3000 us produces the active

@@ -53,8 +53,13 @@ No new interface. The flight controller calls the existing entry points from
 - CRSF airspeed telemetry stays at 10 Hz and only when the airspeed reading
   and RC link are valid.
 - `rcChannels_t` is the only RC type; 16 channels in microseconds.
-- No bridge file changes are required by this program, except the output layer
-  which is owned by O3.
+- Before any valid receiver frame the bridge holds an invalid zero snapshot
+  (`valid == false`, channel raw/data zero, count 16). Keeping the snapshot
+  zero avoids synthetic 1500 us auxiliary channels activating default mode
+  ranges (for example BOXARM).
+- The output input table resolves zero/missing RC channels to the neutral
+  1500 us pass for all channels, including `INPUT_RC_THROTTLE`; an explicit
+  valid frame value of 1000 us on throttle remains 1000 us (`d760040`).
 
 ## 5. Error handling
 

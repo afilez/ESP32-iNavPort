@@ -388,9 +388,21 @@ bool pwmOutputInit(void)
     /*
      * iNav drivers/pwm_output.c does not preload a global safe pulse: the
      * output layer writes the real disarmed values (motor min_command, servo
-     * servoParams[].middle) right after init.
+     * servoParams[].middle) right after init. HAL timers stay stopped until
+     * pwmOutputStart() so no pulse is emitted before that preload completes.
      */
     return true;
+}
+
+bool pwmOutputStart(void)
+{
+    if (!s_initialized) {
+        return false;
+    }
+    if (activePwmCount() == 0u) {
+        return true;
+    }
+    return halPwmStart();
 }
 
 void pwmOutputSetAllUs(uint16_t pulseUs)
@@ -456,6 +468,7 @@ bool pwmOutputSetRange(uint16_t minUs, uint16_t maxUs)
 }
 
 bool pwmOutputInit(void) { return true; }
+bool pwmOutputStart(void) { return true; }
 void pwmOutputSetAllUs(uint16_t pulseUs) { (void)pulseUs; }
 void pwmOutputSetChannelUs(uint8_t channel, uint16_t pulseUs)
 {

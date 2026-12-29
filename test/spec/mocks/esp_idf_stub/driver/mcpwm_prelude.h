@@ -91,3 +91,5 @@ esp_err_t mcpwm_generator_set_action_on_timer_event(
     mcpwm_gen_handle_t gen, int action);
 esp_err_t mcpwm_generator_set_action_on_compare_event(
     mcpwm_gen_handle_t gen, int action);
+esp_err_t mcpwm_generator_set_force_level(mcpwm_gen_handle_t gen,
+                                          int level, bool hold_on);
